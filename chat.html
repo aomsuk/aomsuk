@@ -548,13 +548,13 @@
         const scrollDown = () => requestAnimationFrame(() => $chat.scrollTo({ top: $chat.scrollHeight, behavior: 'smooth' }));
         const AVATAR = '<div class="w-8 h-8 bg-[#9c8a7e] rounded-full mt-1 shrink-0 flex items-center justify-center text-white text-xs"><i class="fa-solid fa-piggy-bank"></i></div>';
 
-        let finance = null;     // รายรับ/รายจ่ายที่ผู้ใช้เคยบอก (จำไว้ใน Firebase)
+        let finance = null;     // รายรับ/รายจ่ายของแผนที่กำลังคุยอยู่ (ไม่จำข้ามแผน)
+        let userTurn = 0, financeTurn = -10;   // นับข้อความผู้ใช้ / ข้อความที่บอกตัวเลขการเงินล่าสุด
         let gameMentioned = false;
         const pick = arr => arr[Math.floor(Math.random() * arr.length)];
         const baht = n => (Math.round(n * 100) / 100).toLocaleString('th-TH', { maximumFractionDigits: Number.isInteger(Math.round(n * 100) / 100) ? 0 : 2 });
 
         const EXAMPLES = [
-            'กรอกข้อมูลรายรับ-รายจ่าย',
             'เงินเดือน 10,000 กินข้าววันละ 40 มีเติมเกมด้วย อยากซื้อตั๋วหนัง 1 ใบใน 1 อาทิตย์',
             'ได้ค่าขนมวันละ 150 อยากเก็บ 2,000 ใน 1 เดือน',
             'อยากเก็บ 500 บาทใน 1 เดือน แต่ไม่เก็บวันอังคาร',
@@ -677,16 +677,32 @@
                         <button data-act="editKeep" data-id="${p.id}" class="flex-1 bg-white border border-[#9c8a7e] text-[#9c8a7e] rounded-full py-2 text-xs font-semibold">ใช้ราคาเดิม</button>`) :
                     p.saved
                         ? `<a href="dashboard.html" class="flex-1 text-center bg-green-600 text-white rounded-full py-2 text-xs font-semibold"><i class="fa-solid fa-check mr-1"></i>บันทึกแล้ว · ไปหน้าติดตาม</a>`
-                        : `<button data-act="save" data-id="${p.id}" class="flex-1 bg-[#9c8a7e] hover:bg-[#8a7a6f] text-white rounded-full py-2 text-xs font-semibold"><i class="fa-solid fa-floppy-disk mr-1"></i>เอาตารางนี้</button>
-                           <button data-act="img" data-id="${p.id}" class="bg-white border border-[#9c8a7e] text-[#9c8a7e] rounded-full px-3 py-2 text-xs font-semibold"><i class="fa-solid fa-camera mr-1"></i>${p.image ? 'เปลี่ยนรูป' : 'ใส่รูปสินค้า'}</button>`}
+                        : p.confirming ? confirmHTML(p)
+                        : `<button data-act="save" data-id="${p.id}" class="flex-1 bg-[#9c8a7e] hover:bg-[#8a7a6f] text-white rounded-full py-2 text-xs font-semibold"><i class="fa-solid fa-floppy-disk mr-1"></i>เอาตารางนี้</button>`}
                 </div>`;
+        }
+
+        // ขั้นยืนยันแผน: ตั้งชื่อเป้าหมาย + ใส่รูป (ไม่ใส่ก็ได้)
+        function confirmHTML(p) {
+            return `<div class="w-full space-y-2 bg-white/80 rounded-2xl p-3">
+                <p class="text-sm font-semibold text-gray-700">ตั้งชื่อและใส่รูปเป้าหมายนี้</p>
+                <div class="flex gap-2 items-center">
+                    <button type="button" data-act="img" data-id="${p.id}" class="w-14 h-14 shrink-0 rounded-xl bg-white border-2 border-dashed border-[#d9cfc7] text-gray-400 flex flex-col items-center justify-center overflow-hidden" aria-label="ใส่รูป">${p.image ? `<img src="${p.image}" alt="" class="w-full h-full object-cover">` : '<i class="fa-solid fa-camera"></i><span class="text-[10px] leading-none mt-0.5">รูป</span>'}</button>
+                    <input data-plantitle="${p.id}" type="text" maxlength="40" value="${esc(p.draftTitle || '')}" placeholder="ชื่อเป้าหมาย เช่น หูฟัง" class="flex-1 min-w-0 rounded-xl bg-white border border-[#e6d8c6] px-3 py-2 text-base focus:outline-none focus:ring-2 focus:ring-[#9c8a7e]">
+                </div>
+                <p class="text-[11px] text-gray-500">แตะกล่องรูปเพื่อเลือกรูปจากเครื่องหรือมือถือ (ไม่ใส่ก็ได้)</p>
+                <div class="flex gap-2">
+                    <button type="button" data-act="confirmSave" data-id="${p.id}" class="flex-1 bg-[#9c8a7e] hover:bg-[#8a7a6f] text-white rounded-full py-2 text-xs font-semibold"><i class="fa-solid fa-check mr-1"></i>ยืนยันบันทึก</button>
+                    <button type="button" data-act="cancelSave" data-id="${p.id}" class="bg-white border border-[#9c8a7e] text-[#9c8a7e] rounded-full px-4 py-2 text-xs font-semibold">ยกเลิก</button>
+                </div>
+            </div>`;
         }
 
         function renderCard(p) { const el = document.getElementById(`card-${p.id}`); if (el) el.innerHTML = cardHTML(p); }
 
         // บันทึกแผนลง Firestore (users/{uid}/goals/{id})
         async function savePlan(p) {
-            const title = p.req.label ? `${p.req.label}` : `ออมเงิน ${baht(p.total)} บาท`;
+            const title = (p.customTitle || '').trim() || (p.req.label ? `${p.req.label}` : `ออมเงิน ${baht(p.total)} บาท`);
             // ผูกกับ "เป้าหมายของคุณ": ถ้ามีเป้าหมายชื่อเดียวกันอยู่แล้วใช้อันนั้น ไม่งั้นสร้างใหม่
             const norm = x => String(x || '').trim().toLowerCase();
             let wish = AOMSUK.wishlist.find(w => norm(w.name) === norm(title));
@@ -765,19 +781,17 @@
             if (ai && ai.intent === 'command' && AI_CMD_TEXT[ai.command]) return respond(AI_CMD_TEXT[ai.command]);
 
             if (/^(เริ่มใหม่|ล้าง|รีเซ็ต|reset|clear)/.test(t)) {
-                context = null; awaiting = null;
+                context = null; awaiting = null; finance = null; financeTurn = -10;
                 addBot(pick(['โอเค เริ่มใหม่กัน รอบนี้อยากเก็บเงินไว้ทำอะไรดี?', 'ล้างแล้ว อยากเก็บเงินไว้ซื้ออะไรดี เล่ามาได้เลย']));
                 return setChips(EXAMPLES);
             }
             if (/(ลืม|ลบ|ล้าง)(ข้อมูล)?(รายได้|เงินเดือน|รายรับ)/.test(t)) {
-                finance = null; AOMSUK.saveFinance(null).catch(() => { });
+                finance = null; financeTurn = -10; AOMSUK.saveFinance(null).catch(() => { });
                 addBot('ลบข้อมูลรายได้กับค่าใช้จ่ายที่เคยบอกไว้แล้วนะ ถ้าจะกรอกใหม่ ใช้ฟอร์มนี้ได้เลย');
-                showFinanceForm();
                 return setChips(EXAMPLES);
             }
             if (noNum && /(กรอกข้อมูล|แก้(ไข)?ข้อมูล|ฟอร์ม|รายรับ.?รายจ่าย)/.test(t)) {
-                addBot('แก้ตัวเลขในฟอร์มได้เลย กด "คำนวณให้หน่อย" เมื่อเสร็จ');
-                showFinanceForm();
+                addBot('พิมพ์บอกรายได้กับค่าใช้จ่ายมาได้เลยนะ เช่น <b>"เงินเดือน 10,000 ค่าข้าววันละ 60 ค่ารถวันละ 30"</b> ฉันจะใช้เฉพาะตัวเลขที่บอกล่าสุดในการคิดแผนนี้');
                 return setChips(EXAMPLES);
             }
             if (noNum && /^(help|ช่วย|วิธีใช้|ใช้ยังไง|ทำอะไรได้|สั่งอะไรได้)/.test(t)) { addBot(HELP_HTML); return setChips(EXAMPLES); }
@@ -793,7 +807,6 @@
             const A = ai ? fromAI(ai) : null;
             const F = A ? A.F : parseFinance(text, AOMSUK.wishlist);
             const finChanged = !!(F.fin.income || F.fin.expenses.length);
-            if (finChanged) { finance = mergeFinance(finance, F.fin); AOMSUK.saveFinance(finance).catch(() => { }); }
             if (F.fin.gameMentioned) gameMentioned = true;
             const force = !!context && (ai ? ai.command === 'make_anyway' : /ทำตาราง(ตามนี้|เลย|ไปเลย)|เอาตามนี้|ไม่เป็นไร(เอา)?ตามเดิม|ตามเดิมเลย/.test(t));
 
@@ -807,6 +820,17 @@
                 else itemNote = `(ใช้ราคา${F.item.name}จากเป้าหมายที่ตั้งไว้ ${baht(F.item.price)} บาท)`;
             }
 
+            // รายรับ-รายจ่าย: ใช้เฉพาะที่บอกสำหรับแผนนี้ (ไม่จำข้ามแผน ไม่บันทึกลงบัญชี)
+            //   เริ่มแผนใหม่ -> ใช้ตัวเลขที่บอกในข้อความนี้ (หรือที่เพิ่งบอกไว้ก่อนหน้าแบบยังไม่มีแผน) ไม่งั้นไม่ใช้เลย
+            //   แก้แผนเดิม -> เติม/แทนตัวเลขเดิมของแผนนี้
+            const hasGoalP = (p.amount != null || p.perAmount != null) && !!(p.duration || p.endMode || (p.perAmount && p.amount));
+            const startsNew = !context || (ai ? ai.newGoal === true : hasGoalP);
+            // ข้อความก่อนหน้าบอกแค่รายได้/ค่าใช้จ่าย (ยังไม่บอกเป้าหมาย) -> ใช้กับเป้าหมายที่บอกตอนนี้ได้
+            const finRecent = financeTurn === userTurn - 1;
+            if (finChanged) {
+                finance = mergeFinance(startsNew && !finRecent ? null : finance, F.fin);
+                financeTurn = hasInfo(p) ? -10 : userTurn;
+            } else if (startsNew && hasInfo(p) && !finRecent) finance = null;
             if (!hasInfo(p) && !finChanged && !force) {
                 if (ai && ai.reply) { addBot(aiText(ai.reply)); return setChips(EXAMPLES); }
                 if (/^(สวัสดี|หวัดดี|ดีจ้า|ดีครับ|ดีค่ะ|hello|hi|hey)/.test(t)) { addBot(pick([`สวัสดี คุณ ${esc(AOMSUK.displayName())} วันนี้อยากเก็บเงินไว้ทำอะไรเหรอ?`, `สวัสดี คุณ ${esc(AOMSUK.displayName())} มีอะไรอยากได้รึเปล่า เล่ามาได้เลย`])); return setChips(EXAMPLES); }
@@ -816,9 +840,9 @@
                     awaiting = 'amount';
                     addBot(pick([
                         `ได้เลย! อยากเก็บเงินไว้ซื้ออะไรดีคะ ราคาประมาณเท่าไหร่ แล้วอยากได้ภายในกี่วัน?<br><span class="text-[13px] text-gray-600">ถ้าบอกรายได้กับค่าใช้จ่ายมาด้วย ฉันจะช่วยดูให้ว่าเก็บวันละเท่าไหร่ถึงไหวนะ</span>`,
-                        `ดีเลยค่ะ เริ่มออมกัน! มีของที่อยากได้ไหม หรืออยากเก็บไว้เป็นเงินก้อนเท่าไหร่ ภายในกี่วันดี?<br><span class="text-[13px] text-gray-600">จะพิมพ์เล่ามาเอง หรือกด "กรอกข้อมูลรายรับ-รายจ่าย" ก็ได้นะ</span>`
+                        `ดีเลยค่ะ เริ่มออมกัน! มีของที่อยากได้ไหม หรืออยากเก็บไว้เป็นเงินก้อนเท่าไหร่ ภายในกี่วันดี?<br><span class="text-[13px] text-gray-600">บอกรายได้กับค่าใช้จ่ายมาด้วยก็ได้นะ เช่น "เงินเดือน 10,000 ค่าข้าววันละ 60"</span>`
                     ]));
-                    return setChips(['กรอกข้อมูลรายรับ-รายจ่าย', 'อยากได้หูฟัง 1,500 ใน 1 เดือน', 'อยากเก็บ 5,000 ใน 3 เดือน', 'เก็บวันละ 20 บาท']);
+                    return setChips(['อยากได้หูฟัง 1,500 ใน 1 เดือน', 'อยากเก็บ 5,000 ใน 3 เดือน', 'เก็บวันละ 20 บาท']);
                 }
                 addBot(pick([
                     `เล่าต่อได้เลยนะคะ ฉันฟังอยู่ 😊<br><span class="text-[13px] text-gray-600">ถ้าอยากวางแผนเก็บเงิน บอกของที่อยากได้ ราคา และอยากได้ภายในกี่วันมาได้เลย เช่น <b>"อยากได้ตั๋วหนังใน 1 อาทิตย์"</b></span>`,
@@ -915,7 +939,7 @@
             plans[plan.id] = plan;
             addBot(cardHTML(plan), { wide: true, id: `card-${plan.id}` });
             aiAdvise(plan, req, as);
-            setChips(['แก้ข้อมูลรายรับ-รายจ่าย', 'เปลี่ยนเป็นรายสัปดาห์', 'ขยายเป็น 2 อาทิตย์', 'ไม่เก็บวันหยุด', 'เริ่มพรุ่งนี้', 'เริ่มใหม่']);
+            setChips(['เปลี่ยนเป็นรายสัปดาห์', 'ขยายเป็น 2 อาทิตย์', 'ไม่เก็บวันหยุด', 'เริ่มพรุ่งนี้', 'เริ่มใหม่']);
         }
 
         // ---------------- ปัญญาประดิษฐ์ (ดู ai.js) ----------------
@@ -1030,6 +1054,7 @@
         function send(text) {
             text = (text || '').trim();
             if (!text || busy) return;
+            userTurn++;
             const B = aiBot();
             const useAI = B && B.usable() && !LOCAL_ONLY.test(text);
             const input = useAI ? aiInput(text) : null;
@@ -1073,7 +1098,7 @@
             });
             const keep = msgs.slice(-150), ps = {};
             keep.forEach(m => { if (m.r === 'c') ps[m.id] = packPlan(plans[m.id]); });
-            return { msgs: keep, plans: ps, context: context ? JSON.parse(JSON.stringify(context)) : null, awaiting: awaiting || null };
+            return { msgs: keep, plans: ps, context: context ? JSON.parse(JSON.stringify(context)) : null, awaiting: awaiting || null, finance: finance ? JSON.parse(JSON.stringify(finance)) : null };
         }
         function autoTitle(data) {
             const lab = Object.values(plans).map(p => p && p.req && p.req.label).find(Boolean);
@@ -1106,7 +1131,7 @@
         function resetChatUI() {
             $chat.innerHTML = '';
             Object.keys(plans).forEach(k => delete plans[k]);
-            context = null; awaiting = null; aiHistory.length = 0;
+            context = null; awaiting = null; aiHistory.length = 0; finance = null; financeTurn = -10;
             pendingImage = null; pendingItem = '';
         }
         function restoreChat(data) {
@@ -1122,6 +1147,7 @@
                 } else addBot(m.h, { wide: !!m.w });
             });
             context = data.context || null; awaiting = data.awaiting || null;
+            finance = data.finance || null; financeTurn = -10;
             setChips(EXAMPLES);
             setTimeout(() => { restoring = false; $chat.scrollTop = $chat.scrollHeight; }, 50);
         }
@@ -1251,12 +1277,25 @@
             if (act === 'toggle') p.expanded = !p.expanded;
             if (act === 'editApply' || act === 'editKeep') { finishPriceEdit(p, act === 'editApply'); return; }
             if (act === 'img') { imgTarget = { kind: 'plan', id: p.id }; $img.click(); return; }
-            if (act === 'save') {
+            if (act === 'save') {   // กด "เอาตารางนี้" -> ให้ตั้งชื่อ/ใส่รูปก่อน
                 if (p.saving || p.saved) return;
+                p.confirming = true;
+                if (p.draftTitle == null) p.draftTitle = p.req.label || '';
+                renderCard(p);
+                const inp = document.querySelector(`[data-plantitle="${p.id}"]`); if (inp && !p.draftTitle) inp.focus();
+                return;
+            }
+            if (act === 'cancelSave') { p.confirming = false; renderCard(p); return; }
+            if (act === 'confirmSave') {
+                if (p.saving || p.saved) return;
+                const name = String(p.draftTitle || '').trim();
+                if (!name) { const inp = document.querySelector(`[data-plantitle="${p.id}"]`); if (inp) { inp.focus(); inp.placeholder = 'ใส่ชื่อเป้าหมายก่อนนะ'; inp.classList.add('ring-2', 'ring-red-400'); } return; }
+                p.customTitle = name;
+                p.headline = `ตารางออม · ${name}`;
                 p.saving = true;
                 b.disabled = true; b.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i>กำลังบันทึก...';
                 savePlan(p).then(() => {
-                    p.saving = false; p.saved = true; renderCard(p);
+                    p.saving = false; p.saved = true; p.confirming = false; renderCard(p);
                     botReply(() => addBot(pick([
                         'บันทึกให้แล้ว หยอดกระปุกเมื่อไหร่ก็ไปติ๊กที่หน้า <a href="dashboard.html" class="font-semibold text-[#9c8a7e] underline">ติดตาม</a> นะ',
                         'เรียบร้อย เก็บไว้ในหน้า <a href="dashboard.html" class="font-semibold text-[#9c8a7e] underline">ติดตาม</a> แล้ว วันนี้เริ่มวันแรกเลยไหม?'
@@ -1322,6 +1361,16 @@
         const $img = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', className: 'hidden' });
         document.body.appendChild($img);
         let imgTarget = null;
+        // พิมพ์ชื่อเป้าหมายในขั้นยืนยัน (จำไว้ ไม่หายตอนการ์ดวาดใหม่)
+        $chat.addEventListener('input', e => {
+            const inp = e.target.closest('[data-plantitle]'); if (!inp) return;
+            const p = plans[inp.dataset.plantitle]; if (p) p.draftTitle = inp.value;
+            inp.classList.remove('ring-2', 'ring-red-400');
+        });
+        $chat.addEventListener('keydown', e => {
+            const inp = e.target.closest('[data-plantitle]'); if (!inp || e.key !== 'Enter') return;
+            e.preventDefault(); const btn = $chat.querySelector(`[data-act="confirmSave"][data-id="${inp.dataset.plantitle}"]`); if (btn) btn.click();
+        });
         $chat.addEventListener('click', e => {
             const pb = e.target.closest('[data-pickimg]');
             if (pb) { imgTarget = { kind: 'form', id: pb.dataset.pickimg }; $img.click(); }
@@ -1468,14 +1517,13 @@
         }
 
         function showWelcome() {
-            addBot(`สวัสดี คุณ ${esc(AOMSUK.displayName())} ช่วงนี้อยากเก็บเงินไว้ซื้ออะไรเหรอ?<br><span class="text-[13px] text-gray-600">${finance ? 'ข้อมูลที่เคยบอกไว้อยู่ในฟอร์มด้านล่าง ถ้าอะไรเปลี่ยนก็แก้ได้เลย' : 'กรอกฟอร์มด้านล่าง หรือจะพิมพ์เล่ามาเองก็ได้นะ'}</span>`);
-            showFinanceForm();
+            addBot(`สวัสดี คุณ ${esc(AOMSUK.displayName())} ช่วงนี้อยากเก็บเงินไว้ซื้ออะไรเหรอ?<br><span class="text-[13px] text-gray-600">บอกของที่อยากได้ ราคา และอยากได้ภายในกี่วัน ถ้าบอกรายได้กับค่าใช้จ่ายด้วย ฉันจะช่วยดูว่าเก็บไหวไหม หรือจะคุยเรื่องอื่นก็ได้นะ</span>`);
             setChips(EXAMPLES);
         }
 
         // ข้อความต้อนรับ (หลังโหลดข้อมูลผู้ใช้เสร็จ)
         AOMSUK.onReady(() => {
-        finance = AOMSUK.finance();
+        finance = null;   // ไม่ใช้ข้อมูลรายรับรายจ่ายเก่า ใช้เฉพาะที่บอกในแผนนี้
         // มาจากหน้าเพิ่มเป้าหมาย (chat.html?goal=...) -> เติมชื่อ ราคา รูป ให้ในฟอร์ม
         const qs = new URLSearchParams(location.search);
         const editId = qs.get('edit'), editPrice = parseFloat(qs.get('price'));
@@ -1490,8 +1538,10 @@
         const gw = goalId && AOMSUK.wishlist.find(w => w.id === goalId);
         if (goalId) history.replaceState(null, '', location.pathname);
         if (gw) {
-            addBot(`สวัสดี คุณ ${esc(AOMSUK.displayName())} บันทึก "${esc(gw.name)}" ไว้ให้แล้ว<br><span class="text-[13px] text-gray-600">กรอกรายได้ ค่าใช้จ่าย และอยากได้ภายในกี่วัน แล้วกด "คำนวณให้หน่อย" ได้เลย</span>`);
-            showFinanceForm({ item: gw.name, target: gw.price, image: gw.image, title: `วางแผนออมเพื่อ "${esc(gw.name)}"` });
+            addBot(`สวัสดี คุณ ${esc(AOMSUK.displayName())} บันทึก "${esc(gw.name)}"${+gw.price > 0 ? ` (${baht(+gw.price)} บาท)` : ''} ไว้ให้แล้ว อยากได้ภายในกี่วันดี?<br><span class="text-[13px] text-gray-600">ถ้าบอกรายได้กับค่าใช้จ่ายมาด้วย เช่น "เงินเดือน 10,000 ค่าข้าววันละ 60 อยากได้ใน 1 เดือน" ฉันจะช่วยดูว่าเก็บไหวไหม</span>`);
+            context = { label: gw.name, amount: +gw.price }; awaiting = 'duration';
+            pendingItem = gw.name; pendingImage = gw.image || null;
+            setTimeout(() => setChips(['1 อาทิตย์', '2 อาทิตย์', '1 เดือน', '3 เดือน']), 0);
         } else showWelcome();
         setChips(EXAMPLES);
         AOMSUK.chats.list().then(l => { chatListData = l; }).catch(() => { });
