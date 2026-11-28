@@ -148,8 +148,8 @@ users/{uid}                     ← โปรไฟล์ { name, email, photo, 
 
 ตั้งค่า (ทำครั้งเดียว)
 1. Firebase Console → AI Services → AI Logic → Get started → เลือก **Gemini Developer API** (ห้ามเลือกตัวที่ต้องผูกบัตร)
-2. สร้าง reCAPTCHA v3 ที่ https://www.google.com/recaptcha/admin/create ใส่โดเมน `aomsuk.github.io` → ได้ Site key + Secret key
-3. Firebase Console → Security → App Check → Apps → เว็บแอป → reCAPTCHA → วาง **Secret key** → Save
-4. เปิด `ai-config.js` วาง **Site key** ใน `recaptchaSiteKey: ''` แล้วอัปโหลดขึ้น GitHub
+2. Google Cloud console (console.cloud.google.com) → เลือกโปรเจกต์ aomsuk-37938 → ค้นหา **Fraud Defense** → Create key → Application type: Web → Domain: `aomsuk.github.io` → Create key → คัดลอก **Key ID**
+3. Firebase Console → Security → App Check → Apps → เว็บแอป → **Fraud Defense** → วาง Key ID ในช่อง site key → Save
+4. เปิด `ai-config.js` วาง Key ID ใน `recaptchaSiteKey: ''` (recaptchaType ต้องเป็น 'enterprise') แล้วอัปโหลดขึ้น GitHub
 
 ห้ามผูกบัตร/อัปเกรดเป็น Blaze ถ้าอยากใช้ฟรี

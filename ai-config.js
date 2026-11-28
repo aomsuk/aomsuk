@@ -4,6 +4,6 @@
 window.AOMSUK_AI = {
   enabled: true,                      // false = ปิด AI ชั่วคราว
   recaptchaSiteKey: '',               // <-- วาง Site key ตรงนี้
-  recaptchaType: 'v3',                // 'v3' (reCAPTCHA v3) หรือ 'enterprise'
+  recaptchaType: 'enterprise',        // 'enterprise' = Fraud Defense (แนะนำ) หรือ 'v3'
   model: 'gemini-3.5-flash-lite'      // รุ่น Gemini ที่ใช้ได้ฟรี (ไม่ต้องผูกบัตร)
 };
