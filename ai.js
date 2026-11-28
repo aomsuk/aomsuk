@@ -99,7 +99,8 @@
   - ห้ามให้ข้อมูลที่เป็นอันตรายหรือผิดกฎหมาย ถ้าไม่รู้ให้บอกตรงๆ ว่าไม่แน่ใจ ห้ามแต่งข้อมูล
   - ข้อมูลข่าว/ราคาปัจจุบัน ฉันอาจไม่รู้ล่าสุด ให้บอกผู้ใช้ตามจริง
 - ใช้ "ประวัติการคุย" และ "แผนปัจจุบัน" ช่วยตีความ เช่น ตอบ "3 อาทิตย์" หลังบอทถามระยะเวลา = duration
-- ถ้าไม่แน่ใจ อย่าเดา ให้เว้นช่องนั้นไว้`;
+- ถ้าไม่แน่ใจ อย่าเดา ให้เว้นช่องนั้นไว้
+- สำคัญ: วิเคราะห์และตอบ "ข้อความล่าสุด" เท่านั้น ห้ามตอบคำถามเก่าในประวัติซ้ำ ข้อมูลรายรับรายจ่ายใช้เฉพาะเมื่อข้อความล่าสุดเกี่ยวกับเงิน`;
 
     async function understand(input) {
         const { aiM, ai } = await init();
@@ -108,11 +109,52 @@
             systemInstruction: SYS_UNDERSTAND,
             generationConfig: { responseMimeType: 'application/json', responseJsonSchema: SCHEMA, temperature: 0.4, maxOutputTokens: 1500 }
         });
-        const res = await withTimeout(model.generateContent(JSON.stringify(input)), TIMEOUT_MS);
+        const { message, history, ...ctx } = input;
+        const prompt = `[ข้อมูลประกอบ]\n${JSON.stringify(ctx)}\n\n[ประวัติการคุยก่อนหน้า (ใช้ช่วยเข้าใจบริบทเท่านั้น)]\n${(history || []).map(h => `${h.r === 'user' ? 'ผู้ใช้' : 'บอท'}: ${h.t}`).join('\n') || '-'}\n\n[ข้อความล่าสุดของผู้ใช้ ← วิเคราะห์ข้อความนี้เท่านั้น]\n${message}`;
+        const res = await withTimeout(model.generateContent(prompt), TIMEOUT_MS);
         const txt = res.response.text();
         const out = JSON.parse(txt.replace(/^```(json)?|```$/g, '').trim());
         if (!out || typeof out !== 'object' || !out.intent) throw new Error('AI ตอบรูปแบบไม่ถูก');
         return out;
+    }
+
+    // ---------------- 2.5) คุยทั่วไป (ทุกเรื่อง) ----------------
+    const SYS_CHAT = `คุณคือ "น้องออม" ผู้ช่วยในเว็บแอปออมเงิน AOMSUK เป็นเพื่อนคุยที่อบอุ่น ขี้เล่นนิดๆ ฉลาด เก่งเรื่องเงินและการออมเป็นพิเศษ แต่คุยได้ทุกเรื่อง
+กติกา:
+- ตอบ "ข้อความล่าสุดของผู้ใช้" ให้ตรงประเด็นและเป็นประโยชน์จริง ห้ามตอบคำถามเก่าซ้ำ
+- เรียกตัวเองว่า "ฉัน" เรียกผู้ใช้ว่า "คุณ" เสมอ (ห้ามใช้ เรา/หนู/ผม) ภาษาไทยเป็นกันเอง สุภาพ
+- คุยได้ทุกเรื่อง: เรื่องเรียน การบ้าน หนัง เพลง เกม อาหาร ความรัก สุขภาพ ท่องเที่ยว คุยเล่น ฯลฯ ไม่ต้องวกกลับมาเรื่องเงิน เว้นแต่ผู้ใช้ถามเรื่องเงินหรือเข้ากับบทสนทนาจริงๆ
+- ข้อมูลรายรับรายจ่ายของผู้ใช้ (ด้านล่าง) ใช้เฉพาะเมื่อคุยเรื่องเงินเท่านั้น
+- ความยาว: คุยเล่น 1–3 ประโยค ถามความรู้/ขอคำแนะนำ/ขอรายการ ตอบได้ 4–8 บรรทัด ใช้ "• " ทำรายการได้ ห้ามใช้ markdown อื่น (เช่น ** # ตาราง)
+- ถ้าผู้ใช้อยากวางแผนเก็บเงิน ชวนให้บอก ของที่อยากได้ ราคา และอยากได้ภายในกี่วัน แล้วฉันจะทำตารางออมให้
+- ถ้าผู้ใช้เครียดหรือเศร้า รับฟังและให้กำลังใจก่อน ถ้ามีสัญญาณอันตรายต่อชีวิต แนะนำให้คุยกับคนที่ไว้ใจหรือโทรสายด่วนสุขภาพจิต 1323
+- ห้ามให้ข้อมูลอันตรายหรือผิดกฎหมาย ห้ามแนะนำซื้อหุ้น/คริปโตเจาะจงตัว ถ้าไม่รู้หรือเป็นข่าว/ราคาล่าสุดที่อาจไม่อัปเดต ให้บอกตรงๆ ห้ามแต่งข้อมูล`;
+
+    // แปลงประวัติเป็นบทสนทนา user/model สลับกัน (ข้อความติดกันของฝั่งเดียวกันรวมเป็นอันเดียว)
+    function toContents(history, message) {
+        const out = [];
+        const add = (role, text) => {
+            text = String(text || '').trim(); if (!text) return;
+            const last = out[out.length - 1];
+            if (last && last.role === role) last.parts[0].text += '\n' + text;
+            else out.push({ role, parts: [{ text }] });
+        };
+        (history || []).forEach(h => add(h.r === 'user' ? 'user' : 'model', h.t));
+        while (out.length && out[0].role !== 'user') out.shift();
+        add('user', message);
+        return out;
+    }
+
+    async function chat(input) {
+        const { aiM, ai } = await init();
+        const facts = `\n\n[ข้อมูลผู้ใช้ ใช้เฉพาะเมื่อเกี่ยวข้อง]\nชื่อ: ${input.userName || '-'}\nวันนี้: ${input.today || '-'}\nรายรับ-รายจ่าย: ${input.finance ? JSON.stringify(input.finance) : 'ยังไม่ได้บอก'}\nของที่อยากได้ที่บันทึกไว้: ${(input.wishlist || []).map(w => `${w.name}${w.price ? ` (${w.price} บาท)` : ''}`).join(', ') || '-'}`;
+        const model = aiM.getGenerativeModel(ai, {
+            model: C.model || 'gemini-3.5-flash-lite',
+            systemInstruction: SYS_CHAT + facts,
+            generationConfig: { temperature: 0.8, maxOutputTokens: 1200 }
+        });
+        const res = await withTimeout(model.generateContent({ contents: toContents(input.history, input.message) }), TIMEOUT_MS);
+        return res.response.text().replace(/\*\*/g, '').replace(/^#+\s*/gm, '').trim();
     }
 
     // ---------------- 3) วิเคราะห์และเสนอแนวทางเลือก ----------------
@@ -154,6 +196,7 @@
         get lastError() { return lastError; },
         understand: track(understand),
         advise: track(advise),
+        chat: track(chat),
         warmup: () => { if (configured()) init().catch(e => console.warn('[AOMSUK AI] init', e && e.message)); }
     };
 })();
