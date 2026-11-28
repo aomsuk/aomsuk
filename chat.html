@@ -38,6 +38,27 @@
         </button>
     </div>
 
+    <!-- แถบแชท: ดูแชททั้งหมด / ชื่อแชท / แชทใหม่ -->
+    <div class="shrink-0 bg-white/70 backdrop-blur-sm border-b border-gray-200 px-3 py-2 flex items-center gap-2 z-20">
+        <button id="chatListBtn" type="button" class="shrink-0 flex items-center gap-2 text-[#7a6a5f] font-semibold text-sm px-3 py-2 rounded-full bg-white/80 border border-[#d9cfc7]"><i class="fa-solid fa-clock-rotate-left"></i>แชททั้งหมด</button>
+        <span id="chatTitle" class="flex-1 min-w-0 truncate text-sm text-gray-600 text-center">แชทใหม่</span>
+        <button id="newChatBtn" type="button" class="shrink-0 flex items-center gap-1 bg-[#9c8a7e] text-white text-sm font-semibold px-3 py-2 rounded-full"><i class="fa-solid fa-plus"></i>แชทใหม่</button>
+    </div>
+
+    <!-- แผงรายการแชท -->
+    <div id="chatBackdrop" class="fixed inset-0 bg-black/40 z-[55] hidden"></div>
+    <div id="chatDrawer" class="fixed top-0 right-0 h-full w-72 max-w-[85%] bg-white z-[60] shadow-2xl translate-x-full transition-transform duration-300 ease-in-out flex flex-col">
+        <div class="flex items-center justify-between px-4 py-4 border-b border-gray-200">
+            <p class="font-bold text-gray-800 text-lg">แชทของฉัน</p>
+            <button id="chatDrawerClose" type="button" class="w-9 h-9 rounded-full hover:bg-gray-100 text-gray-500" aria-label="ปิด"><i class="fa-solid fa-xmark text-xl"></i></button>
+        </div>
+        <div class="p-3">
+            <button id="newChatBtn2" type="button" class="w-full flex items-center justify-center gap-2 bg-[#9c8a7e] text-white font-semibold rounded-full py-2.5"><i class="fa-solid fa-plus"></i>แชทใหม่</button>
+        </div>
+        <div id="chatListEl" class="flex-1 overflow-y-auto px-2 pb-4 space-y-1"></div>
+        <p id="chatLocalNote" class="hidden text-[11px] text-gray-500 px-4 pb-4">แชทถูกเก็บไว้ในเครื่องนี้ก่อน (ยังไม่ได้เพิ่ม chats ใน Firestore Rules)</p>
+    </div>
+
     <!-- Backdrop -->
     <div id="backdrop" onclick="toggleMenu()" class="fixed inset-0 bg-black/40 z-40 hidden transition-opacity"></div>
 
@@ -1014,6 +1035,158 @@
                 respond(text);
             }).finally(() => { busy = false; });
         }
+        // ---------------- ประวัติแชท (เหมือนแอปแชท: แชทใหม่ / เปิดแชทเดิม / ลบแชท) ----------------
+        let chatId = null, chatTitleText = '', restoring = false, saveTimer = null, chatListData = [];
+        const $chatTitle = document.getElementById('chatTitle');
+        const $drawer = document.getElementById('chatDrawer'), $drawerBg = document.getElementById('chatBackdrop'), $listEl = document.getElementById('chatListEl');
+        const newChatId = () => 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+        const stripBig = h => String(h).replace(/src="data:image\/[^"]{3000,}"/g, 'src=""');
+        // แผนมีวันที่ (Date) -> แปลงเป็นตัวเลขก่อนเก็บ แล้วแปลงกลับตอนเปิด
+        const packPlan = p => JSON.parse(JSON.stringify(p, function (k, v) {
+            const raw = this[k]; if (raw instanceof Date) return { _d: raw.getTime() };
+            if (k === 'image' && typeof v === 'string' && v.length > 200000) return undefined;
+            return v;
+        }));
+        const unpackPlan = o => o ? JSON.parse(JSON.stringify(o), (k, v) => v && typeof v === 'object' && typeof v._d === 'number' && Object.keys(v).length === 1 ? new Date(v._d) : v) : null;
+
+        function serializeChat() {
+            const msgs = [];
+            [...$chat.children].forEach(row => {
+                if (row.querySelector('.dot')) return;                      // จุดกำลังพิมพ์
+                if (row.classList.contains('justify-end')) { msgs.push({ r: 'u', t: row.innerText.trim() }); return; }
+                const box = row.lastElementChild; if (!box) return;
+                if (/AI กำลังวิเคราะห์/.test(box.textContent)) return;
+                if (box.id && box.id.startsWith('card-')) { const pid = box.id.slice(5); if (plans[pid]) msgs.push({ r: 'c', id: pid }); return; }
+                msgs.push({ r: 'b', h: stripBig(box.innerHTML), w: box.classList.contains('w-[85%]') ? 1 : 0 });
+            });
+            const keep = msgs.slice(-150), ps = {};
+            keep.forEach(m => { if (m.r === 'c') ps[m.id] = packPlan(plans[m.id]); });
+            return { msgs: keep, plans: ps, context: context ? JSON.parse(JSON.stringify(context)) : null, awaiting: awaiting || null };
+        }
+        function autoTitle(data) {
+            const lab = Object.values(plans).map(p => p && p.req && p.req.label).find(Boolean);
+            if (lab) return `ออม ${lab}`;
+            const u = data.msgs.find(m => m.r === 'u');
+            return u ? u.t.replace(/\s+/g, ' ').slice(0, 40) : 'แชทใหม่';
+        }
+        function setTitle(t) { chatTitleText = t || 'แชทใหม่'; $chatTitle.textContent = chatTitleText; }
+
+        async function saveNow() {
+            clearTimeout(saveTimer); saveTimer = null;
+            if (restoring) return;
+            const data = serializeChat();
+            if (!data.msgs.some(m => m.r === 'u')) return;               // ยังไม่ได้คุย ไม่ต้องบันทึก
+            if (!chatId) chatId = newChatId();
+            const id = chatId, title = autoTitle(data);
+            try {
+                await AOMSUK.chats.save(id, data, { title });
+                if (id === chatId) setTitle(title);
+                chatListData = [{ id, title, updatedAt: new Date().toISOString() }, ...chatListData.filter(x => x.id !== id)];
+                if (!$drawer.classList.contains('translate-x-full')) renderChatList();
+            } catch (e) { console.warn('[AOMSUK] save chat', e); }
+        }
+        const scheduleSave = () => { if (restoring) return; clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 1200); };
+        new MutationObserver(scheduleSave).observe($chat, { childList: true, subtree: true, characterData: true });
+        document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && saveTimer) saveNow(); });
+        window.addEventListener('pagehide', () => { if (saveTimer) saveNow(); });
+
+        function resetChatUI() {
+            $chat.innerHTML = '';
+            Object.keys(plans).forEach(k => delete plans[k]);
+            context = null; awaiting = null; aiHistory.length = 0;
+            pendingImage = null; pendingItem = '';
+        }
+        function restoreChat(data) {
+            restoring = true; clearTimeout(saveTimer); saveTimer = null;
+            resetChatUI();
+            const ps = data.plans || {};
+            (data.msgs || []).forEach(m => {
+                if (m.r === 'u') addUser(m.t);
+                else if (m.r === 'c') {
+                    const p = unpackPlan(ps[m.id]); if (!p) return;
+                    plans[m.id] = p;
+                    addBot(p.simple ? editButtonsHTML(p) : cardHTML(p), { wide: true, id: `card-${m.id}` });
+                } else addBot(m.h, { wide: !!m.w });
+            });
+            context = data.context || null; awaiting = data.awaiting || null;
+            setChips(EXAMPLES);
+            setTimeout(() => { restoring = false; $chat.scrollTop = $chat.scrollHeight; }, 50);
+        }
+
+        async function startNewChat() {
+            if (busy) return;
+            if (saveTimer) await saveNow();
+            chatId = null; setTitle('แชทใหม่');
+            restoring = true; resetChatUI(); showWelcome(); setTimeout(() => { restoring = false; }, 50);
+            closeDrawer();
+        }
+        async function openChat(id) {
+            if (busy || id === chatId) return closeDrawer();
+            if (saveTimer) await saveNow();
+            closeDrawer();
+            clearTimeout(saveTimer); saveTimer = null; restoring = true;   // ระหว่างเปิด ไม่บันทึกทับแชทเดิม
+            const box = addBot('<span class="text-gray-500 text-[13px]"><i class="fa-solid fa-spinner fa-spin mr-1"></i>กำลังเปิดแชท...</span>');
+            try {
+                const data = await AOMSUK.chats.load(id);
+                if (!data) { box.remove(); restoring = false; addBot('ไม่พบแชทนี้แล้ว อาจถูกลบไปจากเครื่องอื่น'); return; }
+                chatId = id; setTitle(data.title);
+                restoreChat(data);
+            } catch (e) { box.remove(); restoring = false; addBot(`เปิดแชทไม่ได้ ${esc(e.message || '')}`); }
+        }
+        async function deleteChat(id) {
+            try {
+                await AOMSUK.chats.remove(id);
+                chatListData = chatListData.filter(x => x.id !== id);
+                if (id === chatId) { clearTimeout(saveTimer); saveTimer = null; chatId = null; restoring = true; resetChatUI(); setTitle('แชทใหม่'); showWelcome(); setTimeout(() => { restoring = false; }, 50); }
+                renderChatList();
+            } catch (e) { alertRow(id, 'ลบไม่สำเร็จ ลองใหม่อีกครั้ง'); }
+        }
+        const fmtWhen = iso => {
+            const d = new Date(iso); if (isNaN(d)) return '';
+            const today = new Date(); const sameDay = d.toDateString() === today.toDateString();
+            return sameDay ? d.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) + ' น.' : d.toLocaleDateString('th-TH', { day: 'numeric', month: 'short' });
+        };
+        function renderChatList() {
+            document.getElementById('chatLocalNote').classList.toggle('hidden', !AOMSUK.chats.local);
+            if (!chatListData.length) { $listEl.innerHTML = '<p class="text-sm text-gray-400 text-center py-6">ยังไม่มีแชทที่บันทึกไว้<br>เริ่มคุยแล้วแชทจะถูกบันทึกให้อัตโนมัติ</p>'; return; }
+            $listEl.innerHTML = chatListData.map(c => `
+                <div data-chatrow="${esc(c.id)}" class="flex items-center gap-1 rounded-xl ${c.id === chatId ? 'bg-[#fcefdc]' : 'hover:bg-gray-50'}">
+                    <button type="button" data-openchat="${esc(c.id)}" class="flex-1 min-w-0 text-left px-3 py-2.5">
+                        <span class="block truncate text-sm font-semibold text-gray-800">${esc(c.title || 'แชทใหม่')}</span>
+                        <span class="block text-[11px] text-gray-400">${esc(fmtWhen(c.updatedAt))}</span>
+                    </button>
+                    <button type="button" data-delchat="${esc(c.id)}" class="shrink-0 w-9 h-9 rounded-full text-gray-400 hover:text-red-500 hover:bg-red-50" aria-label="ลบแชท"><i class="fa-solid fa-trash-can"></i></button>
+                </div>`).join('');
+        }
+        function alertRow(id, msg) { const r = $listEl.querySelector(`[data-chatrow="${CSS.escape(id)}"]`); if (r) r.insertAdjacentHTML('beforeend', `<span class="text-[11px] text-red-500 px-2">${esc(msg)}</span>`); }
+        async function openDrawer() {
+            $drawer.classList.remove('translate-x-full'); $drawerBg.classList.remove('hidden');
+            renderChatList();
+            try { chatListData = await AOMSUK.chats.list(); } catch (e) { }
+            renderChatList();
+        }
+        function closeDrawer() { $drawer.classList.add('translate-x-full'); $drawerBg.classList.add('hidden'); }
+        document.getElementById('chatListBtn').addEventListener('click', openDrawer);
+        document.getElementById('chatDrawerClose').addEventListener('click', closeDrawer);
+        $drawerBg.addEventListener('click', closeDrawer);
+        document.getElementById('newChatBtn').addEventListener('click', startNewChat);
+        document.getElementById('newChatBtn2').addEventListener('click', startNewChat);
+        $listEl.addEventListener('click', e => {
+            const o = e.target.closest('[data-openchat]'); if (o) return openChat(o.dataset.openchat);
+            const d = e.target.closest('[data-delchat]');
+            if (d) {   // ถามยืนยันในแถวนั้นเลย
+                const id = d.dataset.delchat, row = d.closest('[data-chatrow]');
+                const c = chatListData.find(x => x.id === id);
+                row.className = 'rounded-xl bg-red-50 px-3 py-2.5';
+                row.innerHTML = `<p class="text-sm text-gray-700 mb-2">ลบแชท "<b>${esc((c && c.title) || 'แชทใหม่')}</b>" ใช่ไหม?</p>
+                    <div class="flex gap-2"><button type="button" data-confirmdel="${esc(id)}" class="flex-1 bg-red-500 text-white text-sm font-semibold rounded-full py-1.5">ลบ</button>
+                    <button type="button" data-canceldel class="flex-1 bg-white border border-gray-300 text-gray-600 text-sm rounded-full py-1.5">ยกเลิก</button></div>`;
+                return;
+            }
+            const cd = e.target.closest('[data-confirmdel]'); if (cd) { cd.disabled = true; cd.textContent = 'กำลังลบ...'; return deleteChat(cd.dataset.confirmdel); }
+            if (e.target.closest('[data-canceldel]')) renderChatList();
+        });
+
         document.addEventListener('aomsuk-ai', e => { if (e.detail && e.detail.ok) document.getElementById('aiBadge').classList.remove('hidden'); });
         if (aiBot()) aiBot().warmup();
 
@@ -1244,6 +1417,12 @@
             } catch (err) { p.editBusy = false; addBot(`บันทึกไม่ได้ ${esc(err.message)} ลองกดอีกทีนะ`); }
         }
 
+        function showWelcome() {
+            addBot(`สวัสดี คุณ ${esc(AOMSUK.displayName())} ช่วงนี้อยากเก็บเงินไว้ซื้ออะไรเหรอ?<br><span class="text-[13px] text-gray-600">${finance ? 'ข้อมูลที่เคยบอกไว้อยู่ในฟอร์มด้านล่าง ถ้าอะไรเปลี่ยนก็แก้ได้เลย' : 'กรอกฟอร์มด้านล่าง หรือจะพิมพ์เล่ามาเองก็ได้นะ'}</span>`);
+            showFinanceForm();
+            setChips(EXAMPLES);
+        }
+
         // ข้อความต้อนรับ (หลังโหลดข้อมูลผู้ใช้เสร็จ)
         AOMSUK.onReady(() => {
         finance = AOMSUK.finance();
@@ -1263,11 +1442,9 @@
         if (gw) {
             addBot(`สวัสดี คุณ ${esc(AOMSUK.displayName())} บันทึก "${esc(gw.name)}" ไว้ให้แล้ว<br><span class="text-[13px] text-gray-600">กรอกรายได้ ค่าใช้จ่าย และอยากได้ภายในกี่วัน แล้วกด "คำนวณให้หน่อย" ได้เลย</span>`);
             showFinanceForm({ item: gw.name, target: gw.price, image: gw.image, title: `วางแผนออมเพื่อ "${esc(gw.name)}"` });
-        } else {
-            addBot(`สวัสดี คุณ ${esc(AOMSUK.displayName())} ช่วงนี้อยากเก็บเงินไว้ซื้ออะไรเหรอ?<br><span class="text-[13px] text-gray-600">${finance ? 'ข้อมูลที่เคยบอกไว้อยู่ในฟอร์มด้านล่าง ถ้าอะไรเปลี่ยนก็แก้ได้เลย' : 'กรอกฟอร์มด้านล่าง หรือจะพิมพ์เล่ามาเองก็ได้นะ'}</span>`);
-            showFinanceForm();
-        }
+        } else showWelcome();
         setChips(EXAMPLES);
+        AOMSUK.chats.list().then(l => { chatListData = l; }).catch(() => { });
 
         // เปิดจากหน้าอื่นพร้อมคำสั่ง เช่น chat.html?q=ออม 390 บาท ใน 1 เดือน
         const initialQ = new URLSearchParams(location.search).get('q');

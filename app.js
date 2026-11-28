@@ -97,24 +97,39 @@
     }, true);
 
     // =================================================================
-    // เปิดแอปเข้ามาใหม่ = เริ่มที่หน้าติดตามเสมอ
-    //   ถ้าไม่ได้ใช้งานเกิน 30 นาที (หรือเพิ่งเปิดครั้งแรก) แล้วเปิดเจอหน้าอื่น
-    //   จะพาไปหน้าติดตาม ยกเว้นเปิดจากลิงก์ที่ตั้งใจ เช่น ?q= ?goal= ?edit= หรือ #...
+    // เปิดแอปเข้ามาใหม่ = เริ่มที่หน้าติดตามเสมอ (เฉพาะคนที่เข้าสู่ระบบแล้ว)
+    //   พาไปหน้าติดตามเมื่อ:
+    //   1) รีเฟรชหน้า
+    //   2) เปิดเว็บเข้ามาตรงๆ (พิมพ์ลิงก์ / บุ๊กมาร์ก / ไอคอนหน้าจอหลัก / เปิดแท็บเดิม) ไม่ได้กดลิงก์มาจากในเว็บ
+    //   3) ไม่ได้ใช้งานเกิน 5 นาที แล้วกลับมาที่หน้าเว็บ
+    //   ถ้ากดลิงก์ไปมาในเว็บตามปกติ จะอยู่หน้าที่กดไป
     // =================================================================
     (function startAtDashboard() {
         if (PUBLIC) return;
-        const KEY = 'aomsuk_last_active', GAP = 30 * 60 * 1000;
+        const KEY = 'aomsuk_last_active', GAP = 5 * 60 * 1000;
         const last = () => { try { return +localStorage.getItem(KEY) || 0; } catch (x) { return Date.now(); } };
         const touch = () => { try { localStorage.setItem(KEY, Date.now()); } catch (x) { } };
-        const intent = /[?&](q|goal|edit)=/.test(location.search) || !!location.hash;
+        const idle = () => Date.now() - last() > GAP;
+        const onDash = page === 'dashboard.html';
         const toDash = () => { touch(); location.replace(withV('dashboard.html')); };
-        if (page !== 'dashboard.html' && !intent && Date.now() - last() > GAP) return toDash();
+        let navType = 'navigate';
+        try {
+            const nav = performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
+            navType = nav ? nav.type : (performance.navigation && performance.navigation.type === 1 ? 'reload' : 'navigate');
+        } catch (x) { }
+        let fromInside = false;
+        try { fromInside = !!document.referrer && new URL(document.referrer).origin === location.origin; } catch (x) { }
+        if (!onDash && (navType === 'reload' || idle() || (navType === 'navigate' && !fromInside))) return toDash();
         touch();
+        // กลับมาที่แท็บ/แอปหลังจากออกไปนานเกิน 5 นาที
         document.addEventListener('visibilitychange', () => {
-            if (document.visibilityState === 'visible' && page !== 'dashboard.html' && Date.now() - last() > GAP) return toDash();
+            if (document.visibilityState === 'visible') { if (!onDash && idle()) return toDash(); }
             touch();
         });
-        ['click', 'keydown', 'touchstart', 'scroll'].forEach(ev => document.addEventListener(ev, touch, { passive: true }));
+        window.addEventListener('pageshow', e => { if (e.persisted && !onDash && idle()) toDash(); });
+        let t0 = 0;
+        const activity = () => { const n = Date.now(); if (n - t0 > 15000) { t0 = n; touch(); } };
+        ['click', 'keydown', 'touchstart', 'scroll'].forEach(ev => document.addEventListener(ev, activity, { passive: true }));
     })();
 
     (function checkForUpdate() {
@@ -155,16 +170,16 @@
     //   bg = พื้นหลัง, button = ปุ่มลอย "เพิ่มเป้าหมาย", avatar = วงกลมรูปโปรไฟล์
     // =================================================================
     const THEMES = {
-        classic: { name: 'ออมสุขคลาสสิก', primary: '#9c8a7e', card: '#9c8a7e', soft: '#fcefdc', bg: '#d8eafe', button: '#7b8994', avatar: '#e5e7eb' },
-        ocean: { name: 'ฟ้าคราม', primary: '#5581a6', card: '#7c9abe', soft: '#d2e3f5', bg: '#f5f5ed', button: '#5581a6', avatar: '#9b8b80' },
-        honey: { name: 'ทองน้ำผึ้ง', primary: '#dbaf70', card: '#dbd0bf', soft: '#fae3c6', bg: '#fcf8ef', button: '#dbd0c0', avatar: '#dbd0bf' },
-        grape: { name: 'ม่วงองุ่น', primary: '#b48aaf', card: '#d3a6ca', soft: '#ffd9e7', bg: '#fdf0da', button: '#b48aaf', avatar: '#b48aaf' },
-        lavender: { name: 'ลาเวนเดอร์', primary: '#ceb5dc', card: '#ffb9cb', soft: '#ffdae2', bg: '#f2ecf6', button: '#f6b7c7', avatar: '#ceb5dc' },
-        deepsea: { name: 'ทะเลลึก', primary: '#0d5b6a', card: '#59a2b1', soft: '#d2e3f5', bg: '#f1f2f6', button: '#0d5b6a', avatar: '#ff9d7b' },
-        sakura: { name: 'ชมพูซากุระ', primary: '#eea5b8', card: '#f6b7c7', soft: '#f8d3db', bg: '#fdf0f7', button: '#f6b7c7', avatar: '#f6b7c7' },
-        matcha: { name: 'เขียวมัทฉะ', primary: '#a5d6a7', card: '#a1dfa3', soft: '#bee1c9', bg: '#e9f7ea', button: '#a5d6a7', avatar: '#a5d6a7' },
-        chocomint: { name: 'ช็อกโกมินต์', primary: '#8f7971', card: '#8f7971', soft: '#dbf4ee', bg: '#b6e1d0', button: '#8f7971', avatar: '#885a4a' },
-        mono: { name: 'เทาโมโนโทน', primary: '#545454', card: '#545454', soft: '#d9d9d9', bg: '#a6a6a6', button: '#545454', avatar: '#545454' }
+        classic: { name: 'คลาสสิก', primary: '#9c8a7e', card: '#9c8a7e', soft: '#fcefdc', bg: '#d8eafe', button: '#7b8994', avatar: '#e5e7eb' },
+        ocean: { name: 'ฟ้าครีม', primary: '#5581a6', card: '#7c9abe', soft: '#d2e3f5', bg: '#f5f5ed', button: '#5581a6', avatar: '#9b8b80' },
+        honey: { name: 'ทองเหลือง', primary: '#dbaf70', card: '#dbd0bf', soft: '#fae3c6', bg: '#fcf8ef', button: '#dbd0c0', avatar: '#dbd0bf' },
+        grape: { name: 'มันม่วง', primary: '#b48aaf', card: '#d3a6ca', soft: '#ffd9e7', bg: '#fdf0da', button: '#b48aaf', avatar: '#b48aaf' },
+        lavender: { name: 'ม่วงชมพู', primary: '#ceb5dc', card: '#ffb9cb', soft: '#ffdae2', bg: '#f2ecf6', button: '#f6b7c7', avatar: '#ceb5dc' },
+        deepsea: { name: 'ฟ้าเขียว', primary: '#0d5b6a', card: '#59a2b1', soft: '#d2e3f5', bg: '#f1f2f6', button: '#0d5b6a', avatar: '#ff9d7b' },
+        sakura: { name: 'ชมพู', primary: '#eea5b8', card: '#f6b7c7', soft: '#f8d3db', bg: '#fdf0f7', button: '#f6b7c7', avatar: '#f6b7c7' },
+        matcha: { name: 'เขียว', primary: '#a5d6a7', card: '#a1dfa3', soft: '#bee1c9', bg: '#e9f7ea', button: '#a5d6a7', avatar: '#a5d6a7' },
+        chocomint: { name: 'ช็อกมิ้นต์', primary: '#8f7971', card: '#8f7971', soft: '#dbf4ee', bg: '#b6e1d0', button: '#8f7971', avatar: '#885a4a' },
+        mono: { name: 'ขาวเทา', primary: '#545454', card: '#545454', soft: '#d9d9d9', bg: '#a6a6a6', button: '#545454', avatar: '#545454' }
     };
     const hex2rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
     const rgb2hex = c => '#' + c.map(v => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('');
@@ -422,11 +437,14 @@
             await booted; await reauth(currentPassword);
             const { fsM } = fb;
             unsubs.forEach(u => u()); unsubs = [];
-            for (const name of ['goals', 'wishlist', 'notifications']) {
-                const snap = await fsM.getDocs(subCol(name));
-                const ids = []; snap.forEach(d => ids.push(d.id));
-                await Promise.all(ids.map(id => fsM.deleteDoc(sub(name, id))));
+            for (const name of ['goals', 'wishlist', 'notifications', 'chats']) {
+                try {
+                    const snap = await fsM.getDocs(subCol(name));
+                    const ids = []; snap.forEach(d => ids.push(d.id));
+                    await Promise.all(ids.map(id => fsM.deleteDoc(sub(name, id))));
+                } catch (e) { if (name !== 'chats') throw e; }   // chats อาจยังไม่ได้เปิดสิทธิ์ใน Rules
             }
+            try { localStorage.removeItem(`aomsuk_chats_${A.user.uid}`); } catch (x) { }
             await fsM.deleteDoc(userDoc());
             await fb.authM.deleteUser(fb.auth.currentUser);
             return { ok: true };
@@ -451,6 +469,63 @@
         if (fin) fin = { income: fin.income || null, expenses: fin.expenses || [], updatedAt: nowISO() };
         await fb.fsM.setDoc(userDoc(), clean({ finance: fin || null }), { merge: true });
     });
+
+    // ---------- ประวัติแชทบอท ----------
+    // แต่ละแชทเก็บที่ users/{uid}/chats/{id}  รายชื่อแชททั้งหมดเก็บที่ users/{uid}/chats/_index
+    // ถ้ายังไม่ได้เพิ่ม 'chats' ใน Firestore Rules จะเก็บไว้ในเครื่องนี้แทนก่อน (ไม่หาย แต่ไม่ซิงก์ข้ามเครื่อง)
+    let chatIdx = null, chatLocal = false;
+    const lsKey = () => `aomsuk_chats_${A.user.uid}`;
+    const lsGet = () => { try { return JSON.parse(localStorage.getItem(lsKey()) || '{}') || {}; } catch (e) { return {}; } };
+    const lsSet = o => { try { localStorage.setItem(lsKey(), JSON.stringify(o)); return true; } catch (e) { return false; } };
+    const denied = e => /permission|insufficient/i.test(String((e && (e.code || e.message)) || ''));
+    const byTime = a => a.sort((x, y) => String(y.updatedAt).localeCompare(String(x.updatedAt)));
+    async function chatTry(cloud, local) {
+        if (!chatLocal) {
+            try { return await cloud(); }
+            catch (e) { if (!denied(e)) throw e; chatLocal = true; console.warn('[AOMSUK] ยังไม่ได้เปิดสิทธิ์ chats ใน Firestore Rules จึงเก็บแชทไว้ในเครื่องนี้แทน'); }
+        }
+        return local();
+    }
+    A.chats = {
+        get local() { return chatLocal; },
+        list: w(async () => {
+            const items = await chatTry(async () => {
+                const s = await fb.fsM.getDoc(sub('chats', '_index'));
+                return s.exists() ? ((s.data() || {}).items || []) : [];
+            }, () => lsGet()._index || []);
+            chatIdx = byTime(items.filter(x => x && x.id));
+            return chatIdx.slice();
+        }),
+        load: w(id => chatTry(async () => {
+            const s = await fb.fsM.getDoc(sub('chats', id));
+            return s.exists() ? s.data() : null;
+        }, () => lsGet()[id] || null)),
+        // data = { msgs, plans, context, awaiting }   meta = { title }
+        save: w(async (id, data, meta) => {
+            if (!chatIdx) await A.chats.list();
+            const now = nowISO(), old = chatIdx.find(x => x.id === id);
+            const entry = { id, title: String((meta && meta.title) || (old && old.title) || 'แชทใหม่').slice(0, 60), createdAt: (old && old.createdAt) || now, updatedAt: now };
+            chatIdx = byTime([entry, ...chatIdx.filter(x => x.id !== id)]).slice(0, 100);
+            const doc = clean({ ...data, title: entry.title, createdAt: entry.createdAt, updatedAt: now });
+            await chatTry(async () => {
+                await fb.fsM.setDoc(sub('chats', id), doc);
+                await fb.fsM.setDoc(sub('chats', '_index'), { items: chatIdx });
+            }, () => {
+                const o = lsGet(); o[id] = doc; o._index = chatIdx;
+                // ถ้าเครื่องเต็ม ลบแชทเก่าสุดออกจนบันทึกได้
+                while (!lsSet(o) && o._index.length > 1) { const x = o._index.pop(); delete o[x.id]; chatIdx = o._index; }
+            });
+            return entry;
+        }),
+        remove: w(async id => {
+            if (!chatIdx) await A.chats.list();
+            chatIdx = chatIdx.filter(x => x.id !== id);
+            await chatTry(async () => {
+                await fb.fsM.deleteDoc(sub('chats', id));
+                await fb.fsM.setDoc(sub('chats', '_index'), { items: chatIdx });
+            }, () => { const o = lsGet(); delete o[id]; o._index = chatIdx; lsSet(o); });
+        })
+    };
 
     // รูปโปรไฟล์ (เก็บเป็นรูปย่อขนาดเล็กใน users/{uid}.photo)
     A.photo = () => (A.profile && A.profile.photo) || null;
