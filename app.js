@@ -504,7 +504,9 @@
         save: w(async (id, data, meta) => {
             if (!chatIdx) await A.chats.list();
             const now = nowISO(), old = chatIdx.find(x => x.id === id);
-            const entry = { id, title: String((meta && meta.title) || (old && old.title) || 'แชทใหม่').slice(0, 60), createdAt: (old && old.createdAt) || now, updatedAt: now };
+            const custom = !!(old && old.custom);   // ผู้ใช้ตั้งชื่อเองแล้ว ไม่ตั้งชื่ออัตโนมัติทับ
+            const entry = { id, title: String((custom ? old.title : meta && meta.title) || (old && old.title) || 'แชทใหม่').slice(0, 60), createdAt: (old && old.createdAt) || now, updatedAt: now };
+            if (custom) entry.custom = true;
             chatIdx = byTime([entry, ...chatIdx.filter(x => x.id !== id)]).slice(0, 100);
             const doc = clean({ ...data, title: entry.title, createdAt: entry.createdAt, updatedAt: now });
             await chatTry(async () => {
@@ -516,6 +518,17 @@
                 while (!lsSet(o) && o._index.length > 1) { const x = o._index.pop(); delete o[x.id]; chatIdx = o._index; }
             });
             return entry;
+        }),
+        // เปลี่ยนชื่อแชท (ตั้งเอง)
+        rename: w(async (id, title) => {
+            if (!chatIdx) await A.chats.list();
+            title = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 60) || 'แชทใหม่';
+            chatIdx = chatIdx.map(x => x.id === id ? { ...x, title, custom: true } : x);
+            await chatTry(async () => {
+                await fb.fsM.setDoc(sub('chats', id), { title, customTitle: true }, { merge: true });
+                await fb.fsM.setDoc(sub('chats', '_index'), { items: chatIdx });
+            }, () => { const o = lsGet(); if (o[id]) { o[id].title = title; o[id].customTitle = true; } o._index = chatIdx; lsSet(o); });
+            return title;
         }),
         remove: w(async id => {
             if (!chatIdx) await A.chats.list();

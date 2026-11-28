@@ -811,7 +811,19 @@
                 if (ai && ai.reply) { addBot(aiText(ai.reply)); return setChips(EXAMPLES); }
                 if (/^(สวัสดี|หวัดดี|ดีจ้า|ดีครับ|ดีค่ะ|hello|hi|hey)/.test(t)) { addBot(pick([`สวัสดี คุณ ${esc(AOMSUK.displayName())} วันนี้อยากเก็บเงินไว้ทำอะไรเหรอ?`, `สวัสดี คุณ ${esc(AOMSUK.displayName())} มีอะไรอยากได้รึเปล่า เล่ามาได้เลย`])); return setChips(EXAMPLES); }
                 if (/ขอบคุณ|ขอบใจ|thank|thx/.test(t)) { addBot(pick(['ยินดีเลย เก็บทีละนิดเดี๋ยวก็ถึง สู้ ๆ นะ', 'ไม่เป็นไรเลย มีอะไรให้ช่วยคิดอีกก็ทักมาได้นะ'])); return; }
-                addBot('อันนี้ฉันยังไม่ค่อยเข้าใจ ลองเล่าแบบนี้ดูไหม <b>"เงินเดือน 10,000 กินข้าววันละ 40 อยากได้ตั๋วหนังใน 1 อาทิตย์"</b> หรือพิมพ์ <b>"ช่วย"</b> ก็ได้');
+                // อยากออม/เก็บเงิน แต่ยังไม่บอกรายละเอียด -> ชวนเล่าต่อ (ไม่ตอบว่า "ไม่เข้าใจ")
+                if ((ai && ai.intent !== 'chat') || /ออม|เก็บ\s*(เงิน|ตัง|ตังค์)|อยากได้|อยากซื้อ|วางแผน|ประหยัด/.test(t)) {
+                    awaiting = 'amount';
+                    addBot(pick([
+                        `ได้เลย! อยากเก็บเงินไว้ซื้ออะไรดีคะ ราคาประมาณเท่าไหร่ แล้วอยากได้ภายในกี่วัน?<br><span class="text-[13px] text-gray-600">ถ้าบอกรายได้กับค่าใช้จ่ายมาด้วย ฉันจะช่วยดูให้ว่าเก็บวันละเท่าไหร่ถึงไหวนะ</span>`,
+                        `ดีเลยค่ะ เริ่มออมกัน! มีของที่อยากได้ไหม หรืออยากเก็บไว้เป็นเงินก้อนเท่าไหร่ ภายในกี่วันดี?<br><span class="text-[13px] text-gray-600">จะพิมพ์เล่ามาเอง หรือกด "กรอกข้อมูลรายรับ-รายจ่าย" ก็ได้นะ</span>`
+                    ]));
+                    return setChips(['กรอกข้อมูลรายรับ-รายจ่าย', 'อยากได้หูฟัง 1,500 ใน 1 เดือน', 'อยากเก็บ 5,000 ใน 3 เดือน', 'เก็บวันละ 20 บาท']);
+                }
+                addBot(pick([
+                    `เล่าต่อได้เลยนะคะ ฉันฟังอยู่ 😊<br><span class="text-[13px] text-gray-600">ถ้าอยากวางแผนเก็บเงิน บอกของที่อยากได้ ราคา และอยากได้ภายในกี่วันมาได้เลย เช่น <b>"อยากได้ตั๋วหนังใน 1 อาทิตย์"</b></span>`,
+                    `ฉันช่วยเรื่องวางแผนออมได้เก่งที่สุดเลยค่ะ ลองเล่าแบบนี้ดูไหม <b>"เงินเดือน 10,000 กินข้าววันละ 40 อยากได้ตั๋วหนังใน 1 อาทิตย์"</b>`
+                ]));
                 return setChips(EXAMPLES);
             }
 
@@ -1077,11 +1089,12 @@
             const data = serializeChat();
             if (!data.msgs.some(m => m.r === 'u')) return;               // ยังไม่ได้คุย ไม่ต้องบันทึก
             if (!chatId) chatId = newChatId();
-            const id = chatId, title = autoTitle(data);
+            const id = chatId, cur = chatListData.find(x => x.id === id);
+            const title = cur && cur.custom ? cur.title : autoTitle(data);
             try {
                 await AOMSUK.chats.save(id, data, { title });
                 if (id === chatId) setTitle(title);
-                chatListData = [{ id, title, updatedAt: new Date().toISOString() }, ...chatListData.filter(x => x.id !== id)];
+                chatListData = [{ ...(cur || {}), id, title, updatedAt: new Date().toISOString() }, ...chatListData.filter(x => x.id !== id)];
                 if (!$drawer.classList.contains('translate-x-full')) renderChatList();
             } catch (e) { console.warn('[AOMSUK] save chat', e); }
         }
@@ -1155,6 +1168,7 @@
                         <span class="block truncate text-sm font-semibold text-gray-800">${esc(c.title || 'แชทใหม่')}</span>
                         <span class="block text-[11px] text-gray-400">${esc(fmtWhen(c.updatedAt))}</span>
                     </button>
+                    <button type="button" data-renamechat="${esc(c.id)}" class="shrink-0 w-9 h-9 rounded-full text-gray-400 hover:text-[#9c8a7e] hover:bg-gray-100" aria-label="เปลี่ยนชื่อแชท"><i class="fa-solid fa-pen"></i></button>
                     <button type="button" data-delchat="${esc(c.id)}" class="shrink-0 w-9 h-9 rounded-full text-gray-400 hover:text-red-500 hover:bg-red-50" aria-label="ลบแชท"><i class="fa-solid fa-trash-can"></i></button>
                 </div>`).join('');
         }
@@ -1183,8 +1197,34 @@
                     <button type="button" data-canceldel class="flex-1 bg-white border border-gray-300 text-gray-600 text-sm rounded-full py-1.5">ยกเลิก</button></div>`;
                 return;
             }
+            const rn = e.target.closest('[data-renamechat]');
+            if (rn) {   // เปลี่ยนชื่อในแถวนั้นเลย
+                const id = rn.dataset.renamechat, row = rn.closest('[data-chatrow]');
+                const c = chatListData.find(x => x.id === id);
+                row.className = 'rounded-xl bg-[#fcefdc] px-3 py-2.5';
+                row.innerHTML = `<form data-renameform="${esc(id)}" class="space-y-2">
+                    <input name="title" type="text" maxlength="60" value="${esc((c && c.title) || '')}" placeholder="ตั้งชื่อแชท" class="w-full rounded-xl bg-white border border-[#e6d8c6] px-3 py-2 text-base focus:outline-none focus:ring-2 focus:ring-[#9c8a7e]">
+                    <div class="flex gap-2"><button type="submit" class="flex-1 bg-[#9c8a7e] text-white text-sm font-semibold rounded-full py-1.5">บันทึก</button>
+                    <button type="button" data-canceldel class="flex-1 bg-white border border-gray-300 text-gray-600 text-sm rounded-full py-1.5">ยกเลิก</button></div></form>`;
+                const inp = row.querySelector('input'); inp.focus(); inp.select();
+                return;
+            }
             const cd = e.target.closest('[data-confirmdel]'); if (cd) { cd.disabled = true; cd.textContent = 'กำลังลบ...'; return deleteChat(cd.dataset.confirmdel); }
             if (e.target.closest('[data-canceldel]')) renderChatList();
+        });
+
+        $listEl.addEventListener('submit', async e => {
+            const f = e.target.closest('[data-renameform]'); if (!f) return;
+            e.preventDefault();
+            const id = f.dataset.renameform, title = f.querySelector('[name="title"]').value.trim();
+            if (!title) { f.querySelector('input').focus(); return; }
+            const btn = f.querySelector('[type=submit]'); btn.disabled = true; btn.textContent = 'กำลังบันทึก...';
+            try {
+                const t = await AOMSUK.chats.rename(id, title);
+                chatListData = chatListData.map(x => x.id === id ? { ...x, title: t, custom: true } : x);
+                if (id === chatId) setTitle(t);
+                renderChatList();
+            } catch (err) { btn.disabled = false; btn.textContent = 'บันทึก'; alertRow(id, 'เปลี่ยนชื่อไม่สำเร็จ ลองใหม่อีกครั้ง'); }
         });
 
         document.addEventListener('aomsuk-ai', e => { if (e.detail && e.detail.ok) document.getElementById('aiBadge').classList.remove('hidden'); });
