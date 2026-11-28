@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>AOMSUK - แชทบอท</title>
     <!-- โหลดไฟล์เวอร์ชันล่าสุดเสมอ (กันมือถือ/iPad ใช้ไฟล์เก่าที่จำไว้) -->
-    <script>(function () { var v = ''; try { v = (localStorage.getItem('aomsuk_build') || '').slice(0, 7); } catch (e) { } var q = v ? '?v=' + v : ''; document.write('<script src="firebase-config.js' + q + '"><\/script><script src="app.js' + q + '"><\/script>'); })();</script>
+    <script>(function () { var v = ''; try { v = (localStorage.getItem('aomsuk_build') || '').slice(0, 7); } catch (e) { } var q = v ? '?v=' + v : ''; document.write('<script src="firebase-config.js' + q + '"><\/script><script src="app.js' + q + '"><\/script><script src="ai-config.js' + q + '"><\/script><script src="ai.js' + q + '"><\/script>'); })();</script>
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -29,7 +29,10 @@
         <button onclick="toggleMenu()" class="text-white text-2xl focus:outline-none">
             <i class="fa-solid fa-bars"></i>
         </button>
-        <h1 class="text-2xl font-bold text-white tracking-widest">AOMSUK</h1>
+        <div class="flex items-center gap-2">
+            <h1 class="text-2xl font-bold text-white tracking-widest">AOMSUK</h1>
+            <span id="aiBadge" class="hidden text-[11px] font-bold bg-white/90 text-[#9c8a7e] rounded-full px-2 py-0.5" title="แชทบอทนี้ใช้ปัญญาประดิษฐ์ (Gemini)"><i class="fa-solid fa-wand-magic-sparkles mr-1"></i>AI</span>
+        </div>
         <button id="bellBtn" class="text-yellow-400 text-2xl relative focus:outline-none" aria-label="แจ้งเตือน">
             <i class="fa-solid fa-bell"></i>
         </button>
@@ -542,7 +545,12 @@
             $chips.innerHTML = (list || []).map(c => `<button type="button" data-chip="${esc(c)}" class="shrink-0 bg-white/80 hover:bg-white text-[#7a6a5f] text-sm px-3 py-2 rounded-full border border-[#d9cfc7] shadow-sm whitespace-nowrap">${esc(c)}</button>`).join('');
         }
 
+        // ประวัติการคุยล่าสุด ส่งให้ AI ใช้ตีความ (เช่น ตอบ "3 อาทิตย์" หลังบอทถามระยะเวลา)
+        const aiHistory = [];
+        const pushHist = (r, t) => { t = String(t || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300); if (t) { aiHistory.push({ r, t }); if (aiHistory.length > 10) aiHistory.shift(); } };
+
         function addUser(text) {
+            pushHist('user', text);
             const row = document.createElement('div');
             row.className = 'flex justify-end msg-in';
             row.innerHTML = `<div class="bg-[#a3948b] text-white p-4 rounded-3xl rounded-tr-none max-w-[80%] shadow-sm text-sm break-words">${esc(text)}</div>`;
@@ -550,6 +558,7 @@
         }
 
         function addBot(html, { wide = false, id = '' } = {}) {
+            if (!wide && !/<form/.test(html)) pushHist('bot', html);
             const row = document.createElement('div');
             row.className = 'flex gap-2 items-start msg-in';
             row.innerHTML = `${AVATAR}<div ${id ? `id="${id}"` : ''} class="bg-[#fcefdc] text-gray-800 p-4 rounded-3xl rounded-tl-none ${wide ? 'w-[85%] max-w-sm' : 'max-w-[80%]'} shadow-sm text-sm space-y-3">${html}</div>`;
@@ -557,12 +566,16 @@
             return row;
         }
 
-        function botReply(fn) {
-            busy = true;
+        function showTyping() {
             const typing = document.createElement('div');
             typing.className = 'flex gap-2 items-start msg-in';
             typing.innerHTML = `${AVATAR}<div class="bg-[#fcefdc] px-4 py-3 rounded-3xl rounded-tl-none shadow-sm flex gap-1"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>`;
             $chat.append(typing); scrollDown();
+            return typing;
+        }
+        function botReply(fn) {
+            busy = true;
+            const typing = showTyping();
             setTimeout(() => { typing.remove(); fn(); busy = false; }, 700 + Math.random() * 700);
         }
 
@@ -724,9 +737,11 @@
             return parts.join(' ') + ` ก็จะเหลือวันละราว ${baht(Math.round(b.free))} บาท`;
         }
 
-        function respond(text) {
+        function respond(text, ai) {
             const t = normalize(text).trim();
             const noNum = !/\d/.test(t);
+            // AI บอกว่าเป็นคำสั่งของแอป -> ใช้คำสั่งแบบเดิม
+            if (ai && ai.intent === 'command' && AI_CMD_TEXT[ai.command]) return respond(AI_CMD_TEXT[ai.command]);
 
             if (/^(เริ่มใหม่|ล้าง|รีเซ็ต|reset|clear)/.test(t)) {
                 context = null; awaiting = null;
@@ -753,14 +768,15 @@
                 return setChips(EXAMPLES);
             }
 
-            // ดึงรายรับ/รายจ่าย/ของที่อยากได้ออกจากข้อความก่อน
-            const F = parseFinance(text, AOMSUK.wishlist);
+            // ดึงรายรับ/รายจ่าย/ของที่อยากได้ออกจากข้อความก่อน (ถ้ามี AI ใช้ผลจาก AI แทนการจับคำ)
+            const A = ai ? fromAI(ai) : null;
+            const F = A ? A.F : parseFinance(text, AOMSUK.wishlist);
             const finChanged = !!(F.fin.income || F.fin.expenses.length);
             if (finChanged) { finance = mergeFinance(finance, F.fin); AOMSUK.saveFinance(finance).catch(() => { }); }
             if (F.fin.gameMentioned) gameMentioned = true;
-            const force = !!context && /ทำตาราง(ตามนี้|เลย|ไปเลย)|เอาตามนี้|ไม่เป็นไร(เอา)?ตามเดิม|ตามเดิมเลย/.test(t);
+            const force = !!context && (ai ? ai.command === 'make_anyway' : /ทำตาราง(ตามนี้|เลย|ไปเลย)|เอาตามนี้|ไม่เป็นไร(เอา)?ตามเดิม|ตามเดิมเลย/.test(t));
 
-            const p = parse(F.rest);
+            const p = A ? A.p : parse(F.rest);
             if (!p.label && F.itemName && (p.amount != null || p.perAmount != null || F.item)) p.label = F.itemName;
             let itemNote = '';
             if (F.item && p.amount == null && p.perAmount == null) {
@@ -771,6 +787,7 @@
             }
 
             if (!hasInfo(p) && !finChanged && !force) {
+                if (ai && ai.reply) { addBot(aiText(ai.reply)); return setChips(EXAMPLES); }
                 if (/^(สวัสดี|หวัดดี|ดีจ้า|ดีครับ|ดีค่ะ|hello|hi|hey)/.test(t)) { addBot(pick([`สวัสดี คุณ ${esc(AOMSUK.displayName())} วันนี้อยากเก็บเงินไว้ทำอะไรเหรอ?`, `สวัสดี คุณ ${esc(AOMSUK.displayName())} มีอะไรอยากได้รึเปล่า เล่ามาได้เลย`])); return setChips(EXAMPLES); }
                 if (/ขอบคุณ|ขอบใจ|thank|thx/.test(t)) { addBot(pick(['ยินดีเลย เก็บทีละนิดเดี๋ยวก็ถึง สู้ ๆ นะ', 'ไม่เป็นไรเลย มีอะไรให้ช่วยคิดอีกก็ทักมาได้นะ'])); return; }
                 addBot('อันนี้เรายังไม่ค่อยเข้าใจ ลองเล่าแบบนี้ดูไหม <b>"เงินเดือน 10,000 กินข้าววันละ 40 อยากได้ตั๋วหนังใน 1 อาทิตย์"</b> หรือพิมพ์ <b>"ช่วย"</b> ก็ได้');
@@ -786,14 +803,15 @@
             }
 
             // ตอบตัวเลขลอยๆ ตอนถามระยะเวลา
-            if (awaiting === 'duration' && p.amountBare && !p.duration && !p.endMode && Object.keys(p).length <= 2) {
+            if (!ai && awaiting === 'duration' && p.amountBare && !p.duration && !p.endMode && Object.keys(p).length <= 2) {
                 const n = p.amount;
                 addBot(`${n} อะไรดี วัน อาทิตย์ หรือเดือน?`);
                 return setChips([`${n} วัน`, `${n} อาทิตย์`, `${n} เดือน`]);
             }
 
             const complete = (p.amount != null || p.perAmount != null) && (p.duration || p.endMode || (p.perAmount && p.amount));
-            let req = force ? context : (complete || !context) ? p : mergeReq(context, p);
+            const fresh = ai && ai.newGoal === true ? true : ai && ai.newGoal === false && context ? false : (complete || !context);
+            let req = force ? context : fresh ? p : mergeReq(context, p);
             context = req;
 
             if (req.amount == null && req.perAmount == null) {
@@ -835,6 +853,7 @@
                 }
                 if (as.free <= 0) msg += '<br>ตอนนี้รายจ่ายเท่ากับหรือมากกว่ารายได้แล้ว ลองดูว่ามีค่าอะไรที่พอลดได้บ้างก่อนนะ';
                 addBot(msg + (itemNote ? `<br><span class="text-gray-500 text-[12px]">${itemNote}</span>` : ''));
+                aiAdvise(plan, req, as);
                 return setChips([...chips, 'ทำตารางตามนี้เลย', 'เริ่มใหม่']);
             }
 
@@ -862,16 +881,141 @@
             }
             plans[plan.id] = plan;
             addBot(cardHTML(plan), { wide: true, id: `card-${plan.id}` });
+            aiAdvise(plan, req, as);
             setChips(['แก้ข้อมูลรายรับ-รายจ่าย', 'เปลี่ยนเป็นรายสัปดาห์', 'ขยายเป็น 2 อาทิตย์', 'ไม่เก็บวันหยุด', 'เริ่มพรุ่งนี้', 'เริ่มใหม่']);
+        }
+
+        // ---------------- ปัญญาประดิษฐ์ (ดู ai.js) ----------------
+        const AI_CMD_TEXT = { reset: 'เริ่มใหม่', show_goals: 'เป้าหมายของฉัน', form: 'กรอกข้อมูล', help: 'ช่วย', forget_finance: 'ลบข้อมูลรายได้' };
+        const LOCAL_ONLY = /^(เริ่มใหม่|ช่วย|กรอกข้อมูลรายรับ-รายจ่าย|แก้ข้อมูลรายรับ-รายจ่าย|ทำตารางตามนี้เลย)$/;
+        const aiBot = () => window.AOMSUK_AIBOT;
+        const aiText = s => esc(String(s || '').trim()).replace(/\n+/g, '<br>');
+        const r2 = n => Math.round(n * 100) / 100;
+
+        // ข้อมูลที่ส่งให้ AI อ่าน
+        function aiInput(text) {
+            const now = new Date();
+            return {
+                today: `${dkey(now)} (วัน${DAY_FULL[now.getDay()]})`,
+                userName: AOMSUK.displayName(),
+                message: text,
+                currentPlan: context ? { ...context, start: context.start || undefined } : null,
+                botWaitingFor: awaiting,
+                finance: finance || null,
+                wishlist: (AOMSUK.wishlist || []).slice(0, 20).map(w => ({ name: w.name, price: +w.price || null })),
+                history: aiHistory.slice(-8)
+            };
+        }
+
+        // แปลงผลจาก AI ให้อยู่ในรูปแบบเดียวกับที่ parse()/parseFinance() คืนค่า (ตรวจค่าก่อนใช้ทุกช่อง)
+        function fromAI(ai) {
+            const num = x => (typeof x === 'number' && isFinite(x) && x > 0) ? x : null;
+            const days = a => Array.isArray(a) ? [...new Set(a.filter(d => Number.isInteger(d) && d >= 0 && d <= 6))] : [];
+            const PER = ['day', 'week', 'month', 'year'];
+            const CATS = { food: 'ค่าอาหาร', transport: 'ค่าเดินทาง', snack: 'ค่าขนม', game: 'ค่าเติมเกม', shopping: 'ค่าช้อปปิ้ง', bills: 'ค่าที่พัก/ค่าบิล', other: 'ค่าใช้จ่ายอื่น' };
+            const fin = { income: null, expenses: [], gameMentioned: false };
+            const inc = ai.income;
+            if (inc && num(inc.amount) && PER.includes(inc.period)) {
+                fin.income = { amount: num(inc.amount), period: inc.period, word: ['เงินเดือน', 'รายได้', 'ค่าขนม'].includes(inc.word) ? inc.word : (inc.period === 'month' ? 'เงินเดือน' : 'รายได้') };
+            }
+            (Array.isArray(ai.expenses) ? ai.expenses : []).forEach(e => {
+                if (!e || !CATS[e.cat] || !num(e.amount) || !PER.includes(e.period)) return;
+                const label = String(e.label || CATS[e.cat]).trim().slice(0, 30) || CATS[e.cat];
+                const same = fin.expenses.find(x => x.cat === e.cat);
+                if (same) { // หมวดเดียวกันหลายรายการ -> รวมเป็นต่อวัน
+                    same.amount = r2(same.amount / PERIOD_DAYS[same.period] + num(e.amount) / PERIOD_DAYS[e.period]); same.period = 'day'; same.label = CATS[e.cat];
+                } else fin.expenses.push({ cat: e.cat, label, amount: num(e.amount), period: e.period });
+                if (e.cat === 'game') fin.gameMentioned = true;
+            });
+
+            const p = {};
+            const label = typeof ai.item === 'string' ? ai.item.trim().slice(0, 40) : '';
+            if (label) p.label = label;
+            if (num(ai.amount)) p.amount = num(ai.amount);
+            if (num(ai.perAmount)) p.perAmount = num(ai.perAmount);
+            if (['daily', 'weekly', 'monthly'].includes(ai.frequency)) p.frequency = ai.frequency;
+            if (ai.duration && num(ai.duration.n) && PER.includes(ai.duration.unit)) p.duration = { n: Math.min(ai.duration.n, 1000), unit: ai.duration.unit };
+            if (!p.duration && ['month', 'year'].includes(ai.endMode)) p.endMode = ai.endMode;
+            const ex = days(ai.excludedDays), only = days(ai.onlyDays).filter(d => !ex.includes(d));
+            if (ex.length) p.excluded = ex;
+            if (only.length) p.only = only;
+            if (ai.excludeToday === true) p.excludeToday = true;
+            if (ai.everyOther === true) p.everyOther = true;
+            if (Number.isInteger(ai.monthDay) && ai.monthDay >= 1 && ai.monthDay <= 31) { p.monthDay = ai.monthDay; if (!p.frequency) p.frequency = 'monthly'; }
+            const st = ai.start;
+            if (st && ['tomorrow', 'nextweek', 'nextmonth'].includes(st.type)) p.start = { type: st.type };
+            else if (st && st.type === 'weekday' && Number.isInteger(st.day) && st.day >= 0 && st.day <= 6) p.start = { type: 'weekday', day: st.day };
+            else if (st && st.type === 'date' && Number.isInteger(st.day) && st.day >= 1 && st.day <= 31) p.start = { type: 'date', day: st.day };
+            const w = {};
+            days(ai.moreOnDays).forEach(d => { w[d] = 2; });
+            days(ai.lessOnDays).forEach(d => { w[d] = 0.5; });
+            if (Object.keys(w).length) p.weights = w;
+
+            // ของที่อยากได้: ใช้ราคาจากเป้าหมายที่บันทึกไว้ก่อน ไม่มีค่อยใช้ราคาประมาณจาก AI
+            let item = null;
+            const qty = Number.isInteger(ai.qty) && ai.qty > 0 ? Math.min(ai.qty, 99) : 1;
+            if (label) {
+                const L = normName(label);
+                const wl = (AOMSUK.wishlist || []).filter(x => x && x.name && +x.price > 0)
+                    .find(x => normName(x.name) === L || L.includes(normName(x.name)) || normName(x.name).includes(L));
+                if (wl) item = { name: wl.name, price: +wl.price, qty, unitWord: qty > 1 ? 'ชิ้น' : '', source: 'wishlist' };
+                else if (num(ai.estimatedPrice)) item = { name: label, price: Math.round(num(ai.estimatedPrice)), qty, unitWord: 'ชิ้น', source: 'guess' };
+            }
+            return { F: { fin, item, itemName: label || null, rest: '' }, p };
+        }
+
+        // ให้ AI วิเคราะห์แผนที่คำนวณแล้ว + เสนอแนวทางเลือก (แสดงเป็นอีกกล่องหนึ่ง)
+        function aiAdvise(plan, req, as) {
+            const B = aiBot(); if (!B || !B.healthy()) return;
+            const days = Math.round((plan.end - plan.start) / 864e5) + 1;
+            const data = {
+                goal: req.label || null, totalBaht: plan.total, days, frequency: plan.freq,
+                savingPattern: describeAmounts(plan), averagePerDay: r2(plan.total / days),
+                startDate: dkey(plan.start), endDate: dkey(plan.end),
+                skipDays: (req.excluded || []).map(d => DAY_FULL[d]),
+                budgetPerDay: as ? { income: r2(as.inc), spending: r2(as.fixed + as.game), leftover: r2(as.free), needToSave: r2(as.need), enough: as.ok, daysNeededIfExtend: as.daysNeeded || null } : null,
+                income: finance && finance.income ? finance.income : null,
+                expenses: finance && finance.expenses ? finance.expenses : []
+            };
+            const row = addBot('<span class="text-gray-500 text-[13px]"><i class="fa-solid fa-wand-magic-sparkles mr-1"></i>AI กำลังวิเคราะห์แผนให้...</span>');
+            const box = row.lastElementChild;
+            aiHistory.pop();
+            B.advise(data).then(txt => {
+                if (!txt) { row.remove(); return; }
+                box.innerHTML = `<p class="font-semibold text-[#9c8a7e]"><i class="fa-solid fa-wand-magic-sparkles mr-1"></i>AI วิเคราะห์ให้</p><p>${aiText(txt)}</p>`;
+                pushHist('bot', txt); scrollDown();
+            }, () => row.remove());
+        }
+
+        let fallbackNoted = false;
+        function noteFallback(err) {
+            if (fallbackNoted) return; fallbackNoted = true;
+            const code = err && (err.code || err.message) ? String(err.code || err.message).slice(0, 80) : '';
+            addBot(`<span class="text-gray-500 text-[12px]">ตอนนี้ต่อ AI ไม่ได้ เลยตอบด้วยระบบอัตโนมัติแทนนะ${code ? ` (${esc(code)})` : ''}</span>`);
         }
 
         function send(text) {
             text = (text || '').trim();
             if (!text || busy) return;
+            const B = aiBot();
+            const useAI = B && B.usable() && !LOCAL_ONLY.test(text);
+            const input = useAI ? aiInput(text) : null;
             addUser(text);
             $input.value = '';
-            botReply(() => respond(text));
+            if (!useAI) return botReply(() => respond(text));
+            busy = true;
+            const typing = showTyping();
+            B.understand(input).then(ai => {
+                typing.remove();
+                try { respond(text, ai); } catch (e) { console.warn('[AOMSUK AI] respond', e); respond(text); }
+            }, err => {
+                typing.remove();
+                noteFallback(err);
+                respond(text);
+            }).finally(() => { busy = false; });
         }
+        document.addEventListener('aomsuk-ai', e => { if (e.detail && e.detail.ok) document.getElementById('aiBadge').classList.remove('hidden'); });
+        if (aiBot()) aiBot().warmup();
 
         $form.addEventListener('submit', e => { e.preventDefault(); send($input.value); });
         $chips.addEventListener('click', e => { const b = e.target.closest('[data-chip]'); if (b) send(b.dataset.chip); });
