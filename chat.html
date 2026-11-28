@@ -1026,11 +1026,7 @@
             if (!useAI) return botReply(() => respond(text));
             busy = true;
             const typing = showTyping();
-            B.understand(input).then(async ai => {
-                // คุยทั่วไป -> ให้ AI ตอบอีกรอบแบบบทสนทนา (ตอบตรงข้อความล่าสุด คุยได้ทุกเรื่อง)
-                if (ai && ai.intent === 'chat') {
-                    try { const r = await B.chat(input); if (r) ai.reply = r; } catch (e) { /* ใช้คำตอบจากขั้นแรกแทน */ }
-                }
+            B.understand(input).then(ai => {
                 typing.remove();
                 try { respond(text, ai); } catch (e) { console.warn('[AOMSUK AI] respond', e); respond(text); }
             }, err => {

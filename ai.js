@@ -3,8 +3,8 @@
    ใช้ Gemini ผ่าน Firebase AI Logic (+ App Check ด้วย reCAPTCHA)
 
    แบ่งงานกัน 3 ขั้น:
-   1) understand(): AI อ่านข้อความผู้ใช้ แล้วแปลงเป็นข้อมูล (JSON)
-      เช่น ของที่อยากได้ ราคา ระยะเวลา รายได้ ค่าใช้จ่าย
+   1) understand(): AI อ่านบทสนทนา แล้วตอบเองถ้าเป็นการคุยทั่วไป (คุยได้ทุกเรื่อง)
+      หรือเรียกเครื่องมือ savings_plan พร้อมข้อมูล เช่น ของที่อยากได้ ราคา ระยะเวลา รายได้ ค่าใช้จ่าย
    2) โค้ดใน chat.html คำนวณตารางออมด้วยสูตรเดิม (ตัวเลขแม่นยำ ไม่ให้ AI คิดเลขเอง)
    3) advise(): AI วิเคราะห์ผลการคำนวณ แล้วเสนอแนวทางเลือกให้ผู้ใช้
    ถ้า AI ใช้ไม่ได้ (ยังไม่ตั้งค่า / เน็ตหลุด / เกินโควตา) chat.html จะกลับไปใช้ระบบตอบอัตโนมัติแบบเดิม
@@ -36,25 +36,26 @@
         return initP;
     }
 
-    // ---------------- 1) ทำความเข้าใจข้อความ ----------------
+    // ---------------- 1) คุย + ทำความเข้าใจข้อความ (เรียก AI ครั้งเดียว) ----------------
+    // AI เห็นบทสนทนาจริง (ผลัดกันพูด) แล้วเลือกเองว่าจะ
+    //   ก) ตอบเป็นข้อความ (คุยทั่วไป/ถามความรู้/ปรึกษาเรื่องเงิน)  หรือ
+    //   ข) เรียกเครื่องมือ savings_plan พร้อมข้อมูล -> ให้โค้ดคำนวณตารางออม (ตัวเลขแม่นยำ)
     const PERIOD = { type: 'string', enum: ['day', 'week', 'month', 'year'] };
     const DAY = { type: 'integer', minimum: 0, maximum: 6 };
-    const SCHEMA = {
+    const PLAN_PARAMS = {
         type: 'object',
         properties: {
-            intent: { type: 'string', enum: ['plan', 'finance', 'chat', 'command'], description: 'plan=อยากออม/สร้างหรือแก้ตาราง, finance=บอกแค่รายได้/รายจ่าย, chat=คุยหรือถามทั่วไป, command=คำสั่งของแอป' },
-            command: { type: 'string', enum: ['none', 'reset', 'show_goals', 'form', 'help', 'forget_finance', 'make_anyway'] },
-            reply: { type: 'string', description: 'คำตอบภาษาไทย (เรียกตัวเองว่าฉัน เรียกผู้ใช้ว่าคุณ) ใช้เมื่อ intent=chat' },
-            newGoal: { type: 'boolean', description: 'true ถ้าเป็นเป้าหมายใหม่ false ถ้าแก้ไขแผนเดิม' },
+            command: { type: 'string', enum: ['none', 'reset', 'show_goals', 'form', 'help', 'forget_finance', 'make_anyway'], description: 'คำสั่งของแอป ถ้าไม่ใช่คำสั่งให้ใส่ none' },
+            newGoal: { type: 'boolean', description: 'true = เป้าหมายใหม่, false = แก้ไขแผนปัจจุบัน หรือตอบคำถามที่บอทถามค้างไว้' },
             item: { type: 'string', description: 'ชื่อของที่อยากได้ สั้นๆ' },
             qty: { type: 'integer', minimum: 1 },
-            estimatedPrice: { type: 'number', description: 'ราคาประมาณต่อชิ้น (บาท) เฉพาะเมื่อผู้ใช้ไม่บอกราคาแต่เป็นของที่รู้ราคาทั่วไป' },
+            estimatedPrice: { type: 'number', description: 'ราคาประมาณต่อชิ้น (บาท) เฉพาะเมื่อผู้ใช้ไม่บอกราคาแต่เป็นของที่รู้ราคาทั่วไปในไทย' },
             amount: { type: 'number', description: 'ยอดเงินรวมที่อยากออม (บาท)' },
-            perAmount: { type: 'number', description: 'ยอดที่ออมต่อครั้ง เช่น วันละ 20 → 20' },
+            perAmount: { type: 'number', description: 'ยอดออมต่อครั้ง เช่น วันละ 20 → 20' },
             frequency: { type: 'string', enum: ['daily', 'weekly', 'monthly'] },
             duration: { type: 'object', properties: { n: { type: 'number' }, unit: { type: 'string', enum: ['day', 'week', 'month', 'year'] } }, required: ['n', 'unit'] },
-            endMode: { type: 'string', enum: ['month', 'year'], description: 'month=ภายในสิ้นเดือนนี้, year=ภายในสิ้นปีนี้' },
-            excludedDays: { type: 'array', items: DAY, description: 'วันที่ไม่ออม 0=อาทิตย์ ... 6=เสาร์' },
+            endMode: { type: 'string', enum: ['month', 'year'], description: 'month = ภายในสิ้นเดือนนี้, year = ภายในสิ้นปีนี้' },
+            excludedDays: { type: 'array', items: DAY, description: 'วันที่ไม่ออม 0=อาทิตย์ 1=จันทร์ ... 6=เสาร์' },
             onlyDays: { type: 'array', items: DAY, description: 'ออมเฉพาะวันเหล่านี้' },
             excludeToday: { type: 'boolean' },
             everyOther: { type: 'boolean', description: 'ออมวันเว้นวัน' },
@@ -72,63 +73,33 @@
                 }
             }
         },
-        required: ['intent']
+        required: ['command']
     };
+    const TOOLS = [{
+        functionDeclarations: [{
+            name: 'savings_plan',
+            description: 'ส่งข้อมูลให้ระบบของแอปคำนวณตารางออมเงิน/บันทึกรายรับรายจ่าย/ทำคำสั่งของแอป ใช้เมื่อข้อความล่าสุด: อยากเก็บเงิน อยากได้ของ บอกรายได้หรือค่าใช้จ่าย ขอแก้แผนออมเดิม ตอบคำถามที่บอทถามเรื่องแผน (เช่น ระยะเวลา ยอดเงิน) หรือสั่งคำสั่งของแอป',
+            parameters: PLAN_PARAMS
+        }]
+    }];
 
-    const SYS_UNDERSTAND = `คุณคือ "น้องออม" ผู้ช่วยวางแผนออมเงินของเว็บแอป AOMSUK สำหรับนักเรียน/นักศึกษาและคนทำงานวัยเริ่มต้น
-หน้าที่: อ่านข้อความล่าสุดของผู้ใช้ (ภาษาไทย อาจพิมพ์ไม่เป๊ะ สะกดผิด ใช้ภาษาพูด) แล้วตอบเป็น JSON ตาม schema เท่านั้น ห้ามคำนวณตารางออมเอง
-บุคลิก: เป็นเพื่อนคุยที่อบอุ่น ขี้เล่นนิดๆ ฉลาด เก่งเรื่องเงินและการออมเป็นพิเศษ แต่คุยได้ทุกเรื่อง
-สรรพนาม: เรียกตัวเองว่า "ฉัน" เสมอ เรียกผู้ใช้ว่า "คุณ" เสมอ (ห้ามใช้ เรา/หนู/ผม/เค้า/ตัวเอง/แก) ลงท้ายสุภาพเป็นกันเอง เช่น "นะ" "จ้ะ" "ค่ะ"
+    const SYS_MAIN = `คุณคือ "น้องออม" ผู้ช่วยในเว็บแอปออมเงิน AOMSUK เป็นเพื่อนคุยที่อบอุ่น ขี้เล่นนิดๆ ฉลาด เก่งเรื่องเงินและการออมเป็นพิเศษ แต่คุยได้ทุกเรื่อง
 
-กติกา:
-- ตัวเลขทุกตัวเป็นบาท แปลง "2k"=2000, "หมื่นห้า"=15000, "สองพัน"=2000
-- intent=plan เมื่อผู้ใช้อยากเก็บเงิน/อยากได้ของ/ขอแก้แผนเดิม (เช่น "ขยายเป็น 2 อาทิตย์", "ไม่เก็บวันเสาร์", "เปลี่ยนเป็นรายสัปดาห์")
-  - ถ้าเป็นการแก้แผนเดิม ใส่ newGoal=false และใส่เฉพาะช่องที่เปลี่ยน
-  - ถ้าเป็นเป้าหมายใหม่ ใส่ newGoal=true
-- intent=finance เมื่อบอกแค่รายได้หรือค่าใช้จ่าย ยังไม่ได้บอกว่าจะออมเพื่ออะไร
-- ค่าใช้จ่ายที่ไม่ได้จ่ายทุกวัน ให้ใส่ period ตามจริง เช่น ค่าเทอม 6000 ต่อเทอม (≈5 เดือน) → amount 1200 period month; ค่าโทรศัพท์ 300 ต่อเดือน → period month
-- ถ้าผู้ใช้บอกชื่อของแต่ไม่บอกราคา และเป็นของที่รู้ราคาทั่วไปในไทย ใส่ estimatedPrice (ประมาณการคร่าวๆ) ไม่ต้องใส่ amount
-- วันในสัปดาห์: 0=อาทิตย์ 1=จันทร์ 2=อังคาร 3=พุธ 4=พฤหัส 5=ศุกร์ 6=เสาร์ "วันหยุด/เสาร์อาทิตย์"=[0,6] "วันธรรมดา"=[1,2,3,4,5]
-- "ภายในเดือนนี้/สิ้นเดือน" → endMode=month, "ภายในปีนี้" → endMode=year
-- intent=command: "เริ่มใหม่"→reset, "ดูเป้าหมาย/แผนของฉัน"→show_goals, "กรอกข้อมูล/แก้ข้อมูลรายรับรายจ่าย"→form, "วิธีใช้/ช่วย"→help, "ลบข้อมูลรายได้"→forget_finance, "ทำตารางตามนี้เลย/เอาตามนี้"→make_anyway
-- intent=chat: ใช้กับทุกข้อความที่ไม่ได้ขอวางแผนออม/ไม่ได้บอกตัวเลขรายรับรายจ่าย เช่น ทักทาย ขอบคุณ ระบายความรู้สึก ถามความรู้ทั่วไป เรื่องเรียน การบ้าน หนัง เพลง เกม อาหาร ความรัก สุขภาพ ท่องเที่ยว หรือคุยเล่นไปเรื่อยๆ
-  - คุยได้ทุกเรื่องอย่างเป็นธรรมชาติเหมือนเพื่อน ตอบตรงคำถามให้ได้ประโยชน์จริง ไม่ต้องดึงกลับมาเรื่องเงินทุกครั้ง (ชวนเรื่องออมเฉพาะตอนที่เข้ากับบทสนทนาจริงๆ)
-  - ความยาว: คุยเล่น 1–3 ประโยค, ถามความรู้/ขอคำแนะนำ ตอบได้ถึง 6–8 ประโยค ใช้บรรทัดใหม่หรือ "• " ได้ ห้ามใช้ markdown อื่น (เช่น ** หรือ #)
-  - เรื่องการเงิน ใช้ข้อมูลรายรับรายจ่ายของผู้ใช้ประกอบถ้ามี ห้ามแนะนำซื้อหุ้น/คริปโตเจาะจงตัว
-  - ถ้าผู้ใช้เครียดหรือเศร้า ให้รับฟังและให้กำลังใจก่อน ถ้ามีสัญญาณอันตรายต่อชีวิต แนะนำให้คุยกับคนที่ไว้ใจหรือโทรสายด่วนสุขภาพจิต 1323
-  - ห้ามให้ข้อมูลที่เป็นอันตรายหรือผิดกฎหมาย ถ้าไม่รู้ให้บอกตรงๆ ว่าไม่แน่ใจ ห้ามแต่งข้อมูล
-  - ข้อมูลข่าว/ราคาปัจจุบัน ฉันอาจไม่รู้ล่าสุด ให้บอกผู้ใช้ตามจริง
-- ใช้ "ประวัติการคุย" และ "แผนปัจจุบัน" ช่วยตีความ เช่น ตอบ "3 อาทิตย์" หลังบอทถามระยะเวลา = duration
-- ถ้าไม่แน่ใจ อย่าเดา ให้เว้นช่องนั้นไว้
-- สำคัญ: วิเคราะห์และตอบ "ข้อความล่าสุด" เท่านั้น ห้ามตอบคำถามเก่าในประวัติซ้ำ ข้อมูลรายรับรายจ่ายใช้เฉพาะเมื่อข้อความล่าสุดเกี่ยวกับเงิน`;
+หลักสำคัญที่สุด: ตอบ "ข้อความล่าสุดของผู้ใช้" เท่านั้น ข้อความเก่าในบทสนทนาใช้แค่เข้าใจบริบท ห้ามตอบคำถามเก่าซ้ำ
 
-    async function understand(input) {
-        const { aiM, ai } = await init();
-        const model = aiM.getGenerativeModel(ai, {
-            model: C.model || 'gemini-3.5-flash-lite',
-            systemInstruction: SYS_UNDERSTAND,
-            generationConfig: { responseMimeType: 'application/json', responseJsonSchema: SCHEMA, temperature: 0.4, maxOutputTokens: 1500 }
-        });
-        const { message, history, ...ctx } = input;
-        const prompt = `[ข้อมูลประกอบ]\n${JSON.stringify(ctx)}\n\n[ประวัติการคุยก่อนหน้า (ใช้ช่วยเข้าใจบริบทเท่านั้น)]\n${(history || []).map(h => `${h.r === 'user' ? 'ผู้ใช้' : 'บอท'}: ${h.t}`).join('\n') || '-'}\n\n[ข้อความล่าสุดของผู้ใช้ ← วิเคราะห์ข้อความนี้เท่านั้น]\n${message}`;
-        const res = await withTimeout(model.generateContent(prompt), TIMEOUT_MS);
-        const txt = res.response.text();
-        const out = JSON.parse(txt.replace(/^```(json)?|```$/g, '').trim());
-        if (!out || typeof out !== 'object' || !out.intent) throw new Error('AI ตอบรูปแบบไม่ถูก');
-        return out;
-    }
+เมื่อไหร่ต้องเรียกเครื่องมือ savings_plan (ห้ามคำนวณตารางออมเอง ระบบจะคำนวณและแสดงผลให้):
+- ผู้ใช้อยากเก็บเงิน/อยากได้ของ, บอกรายได้หรือค่าใช้จ่าย, ขอแก้แผนเดิม (เช่น "ขยายเป็น 3 เดือน" "ไม่เก็บวันเสาร์" "เปลี่ยนเป็นรายสัปดาห์" "เริ่มพรุ่งนี้"), หรือตอบคำถามที่บอทถามค้างเรื่องแผน (เช่น "3 อาทิตย์" "500 บาท")
+- คำสั่งแอป: "เริ่มใหม่"→reset, "ดูเป้าหมาย/แผนของฉัน"→show_goals, "กรอก/แก้ข้อมูลรายรับรายจ่าย"→form, "วิธีใช้"→help, "ลบข้อมูลรายได้"→forget_finance, "ทำตารางตามนี้เลย/เอาตามนี้"→make_anyway
+- กติกาการกรอก: ตัวเลขเป็นบาท แปลง "2k"=2000 "หมื่นห้า"=15000 "สามพันห้า"=3500, ถ้าเป็นการแก้แผนเดิมใส่ newGoal=false และใส่เฉพาะช่องที่เปลี่ยน, วัน 0=อาทิตย์ 1=จันทร์ 2=อังคาร 3=พุธ 4=พฤหัส 5=ศุกร์ 6=เสาร์ "เสาร์อาทิตย์/วันหยุด"=[0,6] "วันธรรมดา"=[1,2,3,4,5], "ภายในเดือนนี้"→endMode=month "ภายในปีนี้"→endMode=year, ค่าใช้จ่ายที่ไม่ได้จ่ายทุกวันใส่ period ตามจริง (ค่าเทอม 6000 ต่อเทอม ≈ 1200 ต่อเดือน), ไม่บอกราคาแต่เป็นของทั่วไปใส่ estimatedPrice, ไม่แน่ใจช่องไหนให้เว้นไว้
 
-    // ---------------- 2.5) คุยทั่วไป (ทุกเรื่อง) ----------------
-    const SYS_CHAT = `คุณคือ "น้องออม" ผู้ช่วยในเว็บแอปออมเงิน AOMSUK เป็นเพื่อนคุยที่อบอุ่น ขี้เล่นนิดๆ ฉลาด เก่งเรื่องเงินและการออมเป็นพิเศษ แต่คุยได้ทุกเรื่อง
-กติกา:
-- ตอบ "ข้อความล่าสุดของผู้ใช้" ให้ตรงประเด็นและเป็นประโยชน์จริง ห้ามตอบคำถามเก่าซ้ำ
+นอกนั้นทั้งหมด ให้ตอบเป็นข้อความตามปกติ (ไม่ต้องเรียกเครื่องมือ):
+- คุยได้ทุกเรื่อง: ทักทาย เล่าเรื่องตัวเอง ระบาย เรื่องเรียน สอบ การบ้าน หนัง เพลง เกม อาหาร ความรัก สุขภาพ ท่องเที่ยว คุยเล่น ถามความรู้ ปรึกษาเรื่องเงินทั่วไป
+- ไม่ต้องวกกลับมาเรื่องเงิน เว้นแต่ผู้ใช้ถามเรื่องเงินหรือเข้ากับบทสนทนาจริงๆ ข้อมูลรายรับรายจ่ายใช้เฉพาะตอนคุยเรื่องเงิน
+- ถ้าผู้ใช้ถามเกี่ยวกับตัวบอทหรือการตอบ (เช่น "ทำไมตอบช้า") ให้ตอบเรื่องนั้นตรงๆ
 - เรียกตัวเองว่า "ฉัน" เรียกผู้ใช้ว่า "คุณ" เสมอ (ห้ามใช้ เรา/หนู/ผม) ภาษาไทยเป็นกันเอง สุภาพ
-- คุยได้ทุกเรื่อง: เรื่องเรียน การบ้าน หนัง เพลง เกม อาหาร ความรัก สุขภาพ ท่องเที่ยว คุยเล่น ฯลฯ ไม่ต้องวกกลับมาเรื่องเงิน เว้นแต่ผู้ใช้ถามเรื่องเงินหรือเข้ากับบทสนทนาจริงๆ
-- ข้อมูลรายรับรายจ่ายของผู้ใช้ (ด้านล่าง) ใช้เฉพาะเมื่อคุยเรื่องเงินเท่านั้น
-- ความยาว: คุยเล่น 1–3 ประโยค ถามความรู้/ขอคำแนะนำ/ขอรายการ ตอบได้ 4–8 บรรทัด ใช้ "• " ทำรายการได้ ห้ามใช้ markdown อื่น (เช่น ** # ตาราง)
-- ถ้าผู้ใช้อยากวางแผนเก็บเงิน ชวนให้บอก ของที่อยากได้ ราคา และอยากได้ภายในกี่วัน แล้วฉันจะทำตารางออมให้
-- ถ้าผู้ใช้เครียดหรือเศร้า รับฟังและให้กำลังใจก่อน ถ้ามีสัญญาณอันตรายต่อชีวิต แนะนำให้คุยกับคนที่ไว้ใจหรือโทรสายด่วนสุขภาพจิต 1323
-- ห้ามให้ข้อมูลอันตรายหรือผิดกฎหมาย ห้ามแนะนำซื้อหุ้น/คริปโตเจาะจงตัว ถ้าไม่รู้หรือเป็นข่าว/ราคาล่าสุดที่อาจไม่อัปเดต ให้บอกตรงๆ ห้ามแต่งข้อมูล`;
+- ความยาว: คุยเล่น 1–3 ประโยค ถามความรู้/ขอคำแนะนำ/ขอรายการ 4–8 บรรทัด ใช้ "• " ทำรายการได้ ห้ามใช้ markdown อื่น (** # ตาราง)
+- ผู้ใช้เครียดหรือเศร้า รับฟังและให้กำลังใจก่อน ถ้ามีสัญญาณอันตรายต่อชีวิต แนะนำให้คุยกับคนที่ไว้ใจหรือโทรสายด่วนสุขภาพจิต 1323
+- ห้ามให้ข้อมูลอันตรายหรือผิดกฎหมาย ห้ามแนะนำซื้อหุ้น/คริปโตเจาะจงตัว ถ้าไม่รู้หรือเป็นข่าว/ราคาล่าสุด ให้บอกตรงๆ ห้ามแต่งข้อมูล`;
 
     // แปลงประวัติเป็นบทสนทนา user/model สลับกัน (ข้อความติดกันของฝั่งเดียวกันรวมเป็นอันเดียว)
     function toContents(history, message) {
@@ -141,20 +112,48 @@
         };
         (history || []).forEach(h => add(h.r === 'user' ? 'user' : 'model', h.t));
         while (out.length && out[0].role !== 'user') out.shift();
-        add('user', message);
+        // ข้อความล่าสุดต้องเป็นตาของผู้ใช้แยกต่างหากเสมอ
+        if (out.length && out[out.length - 1].role === 'user') out.push({ role: 'model', parts: [{ text: '(รับทราบ)' }] });
+        out.push({ role: 'user', parts: [{ text: String(message || '').trim() }] });
         return out;
     }
 
-    async function chat(input) {
+    function factsOf(input) {
+        return `\n\n[สถานะตอนนี้ — ใช้เฉพาะเมื่อเกี่ยวข้อง]
+ชื่อผู้ใช้: ${input.userName || '-'}
+วันนี้: ${input.today || '-'}
+แผนออมที่กำลังคุยอยู่: ${input.currentPlan ? JSON.stringify(input.currentPlan) : 'ไม่มี'}
+บอทกำลังรอคำตอบเรื่อง: ${input.botWaitingFor === 'amount' ? 'ยอดเงินที่อยากเก็บ' : input.botWaitingFor === 'duration' ? 'ระยะเวลาที่อยากได้' : '-'}
+รายรับ-รายจ่าย: ${input.finance ? JSON.stringify({ income: input.finance.income, expenses: input.finance.expenses }) : 'ยังไม่ได้บอก'}
+ของที่อยากได้ที่บันทึกไว้: ${(input.wishlist || []).map(w => `${w.name}${w.price ? ` (${w.price} บาท)` : ''}`).join(', ') || '-'}`;
+    }
+
+    // คืนค่าในรูปแบบเดิม: { intent: 'plan'|'finance'|'command'|'chat', reply?, ...ข้อมูลแผน }
+    async function understand(input) {
         const { aiM, ai } = await init();
-        const facts = `\n\n[ข้อมูลผู้ใช้ ใช้เฉพาะเมื่อเกี่ยวข้อง]\nชื่อ: ${input.userName || '-'}\nวันนี้: ${input.today || '-'}\nรายรับ-รายจ่าย: ${input.finance ? JSON.stringify(input.finance) : 'ยังไม่ได้บอก'}\nของที่อยากได้ที่บันทึกไว้: ${(input.wishlist || []).map(w => `${w.name}${w.price ? ` (${w.price} บาท)` : ''}`).join(', ') || '-'}`;
         const model = aiM.getGenerativeModel(ai, {
             model: C.model || 'gemini-3.5-flash-lite',
-            systemInstruction: SYS_CHAT + facts,
-            generationConfig: { temperature: 0.8, maxOutputTokens: 1200 }
+            systemInstruction: SYS_MAIN + factsOf(input),
+            tools: TOOLS,
+            generationConfig: { maxOutputTokens: 1200 }
         });
         const res = await withTimeout(model.generateContent({ contents: toContents(input.history, input.message) }), TIMEOUT_MS);
-        return res.response.text().replace(/\*\*/g, '').replace(/^#+\s*/gm, '').trim();
+        const r = res.response;
+        const calls = (typeof r.functionCalls === 'function' && r.functionCalls()) || [];
+        const call = calls.find(c => c && c.name === 'savings_plan');
+        if (call) {
+            const a = (call.args && typeof call.args === 'object') ? { ...call.args } : {};
+            const cmd = a.command && a.command !== 'none' ? a.command : null;
+            const planKeys = ['item', 'amount', 'perAmount', 'estimatedPrice', 'duration', 'endMode', 'frequency', 'excludedDays', 'onlyDays', 'excludeToday', 'everyOther', 'monthDay', 'start', 'moreOnDays', 'lessOnDays'];
+            a.intent = cmd ? 'command' : planKeys.some(k => a[k] != null && !(Array.isArray(a[k]) && !a[k].length)) ? 'plan' : (a.income || (a.expenses && a.expenses.length)) ? 'finance' : 'plan';
+            if (cmd) a.command = cmd; else delete a.command;
+            return a;
+        }
+        let txt = '';
+        try { txt = r.text(); } catch (e) { txt = ''; }
+        txt = String(txt || '').replace(/\*\*/g, '').replace(/^#+\s*/gm, '').trim();
+        if (!txt) throw new Error('AI ไม่ได้ตอบข้อความ');
+        return { intent: 'chat', reply: txt };
     }
 
     // ---------------- 3) วิเคราะห์และเสนอแนวทางเลือก ----------------
@@ -171,7 +170,7 @@
         const model = aiM.getGenerativeModel(ai, {
             model: C.model || 'gemini-3.5-flash-lite',
             systemInstruction: SYS_ADVISE,
-            generationConfig: { temperature: 0.6, maxOutputTokens: 500 }
+            generationConfig: { maxOutputTokens: 500 }
         });
         const res = await withTimeout(model.generateContent(JSON.stringify(data)), TIMEOUT_MS);
         return res.response.text().replace(/\*\*/g, '').trim();
@@ -196,7 +195,6 @@
         get lastError() { return lastError; },
         understand: track(understand),
         advise: track(advise),
-        chat: track(chat),
         warmup: () => { if (configured()) init().catch(e => console.warn('[AOMSUK AI] init', e && e.message)); }
     };
 })();
