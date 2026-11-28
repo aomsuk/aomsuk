@@ -1152,7 +1152,7 @@
                 chatListData = chatListData.filter(x => x.id !== id);
                 if (id === chatId) { clearTimeout(saveTimer); saveTimer = null; chatId = null; restoring = true; resetChatUI(); setTitle('แชทใหม่'); showWelcome(); setTimeout(() => { restoring = false; }, 50); }
                 renderChatList();
-            } catch (e) { alertRow(id, 'ลบไม่สำเร็จ ลองใหม่อีกครั้ง'); }
+            } catch (e) { console.warn('[AOMSUK] delete chat', e); alertRow(id, errText(e, 'ลบแชท')); }
         }
         const fmtWhen = iso => {
             const d = new Date(iso); if (isNaN(d)) return '';
@@ -1172,7 +1172,17 @@
                     <button type="button" data-delchat="${esc(c.id)}" class="shrink-0 w-9 h-9 rounded-full text-gray-400 hover:text-red-500 hover:bg-red-50" aria-label="ลบแชท"><i class="fa-solid fa-trash-can"></i></button>
                 </div>`).join('');
         }
-        function alertRow(id, msg) { const r = $listEl.querySelector(`[data-chatrow="${CSS.escape(id)}"]`); if (r) r.insertAdjacentHTML('beforeend', `<span class="text-[11px] text-red-500 px-2">${esc(msg)}</span>`); }
+        // แสดงข้อความผิดพลาดในแถว (แทนที่ข้อความเดิม ไม่ซ้อนกัน)
+        function alertRow(id, msg) {
+            const r = $listEl.querySelector(`[data-chatrow="${CSS.escape(id)}"]`); if (!r) return;
+            let el = r.querySelector('[data-rowerr]');
+            if (!el) { el = document.createElement('p'); el.dataset.rowerr = '1'; el.className = 'text-[12px] text-red-500 px-1 pt-1'; r.appendChild(el); }
+            el.textContent = msg;
+        }
+        const errText = (e, what) => {
+            if (!AOMSUK.chats || typeof AOMSUK.chats.rename !== 'function') return `${what}ไม่ได้ เพราะไฟล์ app.js บนเว็บยังเป็นเวอร์ชันเก่า ให้อัปโหลด app.js ตัวใหม่`;
+            return `${what}ไม่สำเร็จ${e && e.message ? ` (${String(e.message).slice(0, 80)})` : ''}`;
+        };
         async function openDrawer() {
             $drawer.classList.remove('translate-x-full'); $drawerBg.classList.remove('hidden');
             renderChatList();
@@ -1224,7 +1234,7 @@
                 chatListData = chatListData.map(x => x.id === id ? { ...x, title: t, custom: true } : x);
                 if (id === chatId) setTitle(t);
                 renderChatList();
-            } catch (err) { btn.disabled = false; btn.textContent = 'บันทึก'; alertRow(id, 'เปลี่ยนชื่อไม่สำเร็จ ลองใหม่อีกครั้ง'); }
+            } catch (err) { console.warn('[AOMSUK] rename chat', err); btn.disabled = false; btn.textContent = 'บันทึก'; alertRow(id, errText(err, 'เปลี่ยนชื่อ')); }
         });
 
         document.addEventListener('aomsuk-ai', e => { if (e.detail && e.detail.ok) document.getElementById('aiBadge').classList.remove('hidden'); });
